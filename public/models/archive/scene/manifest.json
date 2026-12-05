@@ -1,0 +1,120 @@
+{
+  "version": 2,
+  "build": 1796484960,
+  "units": [
+    {
+      "key": "arc_tower",
+      "tris": 81890,
+      "mats": 11,
+      "bytes": 2314780,
+      "objects": 1613,
+      "file": "arc_tower_lod0.glb"
+    },
+    {
+      "key": "arc_gate",
+      "tris": 75144,
+      "mats": 11,
+      "bytes": 1005340,
+      "objects": 157,
+      "file": "arc_gate_lod0.glb"
+    },
+    {
+      "key": "arc_interior",
+      "tris": 3920,
+      "mats": 9,
+      "bytes": 768660,
+      "objects": 86,
+      "file": "arc_interior_lod0.glb"
+    },
+    {
+      "key": "arc_bridge",
+      "tris": 28484,
+      "mats": 1,
+      "bytes": 288940,
+      "objects": 104,
+      "file": "arc_bridge_lod0.glb"
+    },
+    {
+      "key": "arc_ground",
+      "tris": 1248,
+      "mats": 3,
+      "bytes": 99864,
+      "objects": 6,
+      "file": "arc_ground_lod0.glb"
+    },
+    {
+      "key": "arc_town",
+      "tris": 15776,
+      "mats": 9,
+      "bytes": 109036,
+      "objects": 470,
+      "file": "arc_town_lod0.glb"
+    },
+    {
+      "key": "arc_trees",
+      "tris": 64296,
+      "mats": 4,
+      "bytes": 179324,
+      "objects": 38,
+      "file": "arc_trees_lod0.glb"
+    },
+    {
+      "key": "arc_reeds",
+      "tris": 3120,
+      "mats": 2,
+      "bytes": 8808,
+      "objects": 182,
+      "file": "arc_reeds_lod0.glb"
+    },
+    {
+      "key": "arc_props",
+      "tris": 76064,
+      "mats": 31,
+      "bytes": 908244,
+      "objects": 401,
+      "file": "arc_props_lod0.glb"
+    },
+    {
+      "key": "arc_misc",
+      "tris": 29020,
+      "mats": 19,
+      "bytes": 452000,
+      "objects": 52,
+      "file": "arc_misc_lod0.glb"
+    },
+    {
+      "key": "arc_hinterland",
+      "tris": 3160615,
+      "mats": 14,
+      "bytes": 4180364,
+      "objects": 5898,
+      "file": "arc_hinterland_lod0.glb"
+    },
+    {
+      "key": "arc_riverfront",
+      "tris": 781554,
+      "mats": 9,
+      "bytes": 4261916,
+      "objects": 186,
+      "file": "arc_riverfront_lod0.glb"
+    },
+    {
+      "key": "arc_far",
+      "tris": 257430,
+      "mats": 5,
+      "bytes": 1105336,
+      "objects": 18,
+      "file": "arc_far_lod0.glb"
+    },
+    {
+      "key": "arc_alpine_forest",
+      "tris": 318960,
+      "mats": 1,
+      "bytes": 339560,
+      "objects": 5316,
+      "file": "arc_alpine_forest_lod0.glb"
+    }
+  ],
+  "total_tris": 4897521,
+  "note": "世界坐标；three.js 直接放原点。arc_misc 是兜底单元。"
+}

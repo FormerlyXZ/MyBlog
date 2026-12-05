@@ -1,0 +1,63 @@
+{
+  "version": "p2-boats-1",
+  "unit": "m",
+  "up": "+Y",
+  "assets": [
+    {
+      "key": "boat_pax_lod0",
+      "url": "arc_boat_pax_lod0.glb",
+      "tris": 8427,
+      "bytes": 27676
+    },
+    {
+      "key": "boat_pax_lod1",
+      "url": "arc_boat_pax_lod1.glb",
+      "tris": 2522,
+      "bytes": 19896
+    },
+    {
+      "key": "boat_wu_lod0",
+      "url": "arc_boat_wu_lod0.glb",
+      "tris": 5032,
+      "bytes": 21384
+    },
+    {
+      "key": "boat_wu_lod1",
+      "url": "arc_boat_wu_lod1.glb",
+      "tris": 1608,
+      "bytes": 16424
+    }
+  ],
+  "instances": [
+    {
+      "asset": "boat_pax",
+      "pos": [
+        -27.6,
+        -1.2,
+        14.62
+      ],
+      "rotY": 0.0,
+      "yaw": "+X"
+    },
+    {
+      "asset": "boat_wu",
+      "pos": [
+        31.5,
+        -1.2,
+        17.45
+      ],
+      "rotY": 0.0,
+      "yaw": "+X"
+    },
+    {
+      "asset": "boat_wu",
+      "pos": [
+        -6.0,
+        -1.2,
+        14.45
+      ],
+      "rotY": 3.14159265,
+      "yaw": "-X"
+    }
+  ]
+}
