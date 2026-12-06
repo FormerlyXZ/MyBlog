@@ -403,14 +403,19 @@ const U_ENTER = 0.16;
 const U_IN = 1 + U_ENTER;
 const M_PER_U = 40;
 const FLIGHT_SHARE = 0.55;
-const CORRIDOR_TAIL = 10;
+const PAINTING_CLEARANCE = 0.08;
+const MAX_ARCHIVE_TRAVEL = 6;
+const CURTAIN_OPAQUE_AT = 0.88;
 
 const track = document.querySelector<HTMLElement>('[data-city-track]')!;
+const stage = document.querySelector<HTMLElement>('[data-city]')!;
+const curtain = document.querySelector<HTMLElement>('[data-city-curtain]')!;
 const lookAt = new THREE.Vector3();
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const doorMeshes: THREE.Mesh[] = [];
 const narrow = matchMedia('(max-width: 640px)');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const clock = new THREE.Clock();
 
 const ease = (x: number): number => x * x * (3 - 2 * x);
@@ -418,7 +423,10 @@ let u = 0;
 let progress = 0;
 let trackTop = 0;
 let scrollDistance = 1;
-let galleryDistance = CORRIDOR_TAIL;
+let archiveRevealDistance = 1;
+let archiveProgress = 0;
+let galleryDistance = 1;
+let archiveCovered = false;
 let autoEntry: { elapsed: number } | null = null;
 let doorProgress = 0;
 let world: Awaited<ReturnType<typeof createWorld>>;
@@ -440,12 +448,27 @@ const article = bindCityArticle(
 );
 
 function readProgress(): void {
-  progress = THREE.MathUtils.clamp((scrollY - trackTop) / scrollDistance, 0, 1);
+  const offset = scrollY - trackTop;
+  progress = THREE.MathUtils.clamp(offset / scrollDistance, 0, 1);
+  const reveal = offset - scrollDistance;
+  const fade = THREE.MathUtils.clamp(reveal / archiveRevealDistance, 0, 1);
+  if (archiveProgress !== fade) {
+    archiveProgress = fade;
+    curtain.style.opacity = String(THREE.MathUtils.smoothstep(fade, 0, CURTAIN_OPAQUE_AT));
+    stage.inert = fade >= CURTAIN_OPAQUE_AT;
+  }
+  const covered = reveal >= archiveRevealDistance - 0.5;
+  if (covered !== archiveCovered) {
+    archiveCovered = covered;
+    stage.toggleAttribute('data-covered', covered);
+  }
 }
 
 function measureTrack(): void {
-  trackTop = track.getBoundingClientRect().top + scrollY;
-  scrollDistance = Math.max(1, track.offsetHeight - canvas.clientHeight);
+  const rect = track.getBoundingClientRect();
+  trackTop = rect.top + scrollY;
+  scrollDistance = Math.max(1, rect.height - canvas.clientHeight);
+  archiveRevealDistance = Math.max(1, rect.height - scrollDistance);
   readProgress();
 }
 
@@ -453,6 +476,15 @@ function uForProgress(p: number): number {
   if (Math.abs(p - FLIGHT_SHARE) * scrollDistance < 1) return U_IN;
   if (p <= FLIGHT_SHARE) return (p / FLIGHT_SHARE) * U_IN;
   return U_IN + ((p - FLIGHT_SHARE) / (1 - FLIGHT_SHARE)) * galleryDistance / M_PER_U;
+}
+
+function routeTarget(): number {
+  const galleryEnd = uForProgress(progress);
+  if (archiveProgress === 0 || reduceMotion.matches) return galleryEnd;
+  // Keep walking at the gallery's scroll pace as the archive rises over the stage.
+  const metersPerPixel = galleryDistance / ((1 - FLIGHT_SHARE) * scrollDistance);
+  const archiveTravel = Math.min(MAX_ARCHIVE_TRAVEL, archiveRevealDistance * metersPerPixel);
+  return galleryEnd + archiveProgress * archiveTravel / M_PER_U;
 }
 
 function syncScroll(value: number): void {
@@ -546,7 +578,7 @@ function advanceRoute(dt: number): void {
     }
     return;
   }
-  const target = uForProgress(progress);
+  const target = routeTarget();
   u = THREE.MathUtils.damp(u, target, 6, dt);
   if (Math.abs(target - u) < 1e-5) u = target;
 }
@@ -681,10 +713,11 @@ async function boot(): Promise<void> {
     renderer.initTexture(posterFor(index));
   }
   const last = paintings.at(-1);
-  galleryDistance = CORRIDOR_TAIL + (last ? IN_CAM.z - focusWorldZ(last) : 0);
+  // Align the archive reveal with the far edge of the last frame.
+  if (last) galleryDistance = IN_CAM.z - focusWorldZ(last) + FRAME_GEO.parameters.width / 2 + PAINTING_CLEARANCE;
   setMinute(sceneMinute);
   measureTrack();
-  u = uForProgress(progress);
+  u = routeTarget();
 
   // Warm the gallery from a real entry pose before revealing the canvas.
   const warmCamera = camera.clone();
@@ -777,6 +810,7 @@ addEventListener('resize', () => {
   measureTrack();
   if (focus) animateTo(focusPose(focus), 0.35);
 });
+new ResizeObserver(measureTrack).observe(track);
 addEventListener('wheel', event => {
   if (event.target instanceof Element && event.target.closest('[data-city-article-body]')) return;
   stopAutoEntry();
@@ -811,17 +845,22 @@ canvas.addEventListener('keydown', event => {
 });
 
 function tick(): void {
+  requestAnimationFrame(tick);
   const elapsed = clock.getDelta();
   const dt = Math.min(elapsed, 0.1);
   advanceRoute(dt);
   const entering = THREE.MathUtils.clamp((u - 1) / U_ENTER, 0, 1);
+  if (archiveProgress >= CURTAIN_OPAQUE_AT) {
+    placeCamera(dt, entering);
+    return;
+  }
   const exterior = entering === 0;
   doorProgress = ease(Math.min(1, entering / 0.57));
   world.doors.setProgress(doorProgress);
   world.corridor.group.visible = !exterior;
   setInterior(!exterior);
   elEnter.hidden = !exterior || !!autoEntry;
-  elHint.hidden = exterior || !!focus;
+  elHint.hidden = exterior || !!focus || archiveProgress > 0;
 
   placeCamera(dt, entering);
   camera.updateMatrixWorld();
@@ -838,7 +877,6 @@ function tick(): void {
     }
   }
   renderer.render(scene, camera);
-  requestAnimationFrame(tick);
 }
 
 boot().then(tick).catch((err) => {
