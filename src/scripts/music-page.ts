@@ -40,6 +40,7 @@ const MODE_META = {
 interface LyricLine {
   time: number | null;
   text: string;
+  translations?: string[];
 }
 
 /* ---------------- 模块状态 ---------------- */
@@ -136,6 +137,7 @@ function isMounted(): boolean {
 /* ---------------- LRC 解析 ---------------- */
 
 const TIME_TAG = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+const BILINGUAL_GAP = /\s{2,}/;
 
 /**
  * 解析歌词文本。
@@ -147,39 +149,45 @@ export function parseLyrics(raw: string): { lines: LyricLine[]; synced: boolean 
   if (!text) return { lines: [], synced: false };
 
   const lines: LyricLine[] = [];
+  const timed = new Map<number, LyricLine>();
   let offsetMs = 0;
 
   for (const rawLine of text.split('\n')) {
     const line = rawLine.trim();
     if (!line) continue;
 
-    const meta = /^\[(ti|ar|al|by|au|length|offset):(.*)\]$/i.exec(line);
+    const meta = /^\[(ti|ar|al|by|au|id|la|length|lr|offset|re|tool|ve|#):(.*)\]$/i.exec(line);
     if (meta) {
       if (meta[1]!.toLowerCase() === 'offset') offsetMs = Number(meta[2]) || 0;
       continue;
     }
 
-    TIME_TAG.lastIndex = 0;
-    const times: number[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = TIME_TAG.exec(line)) !== null) {
-      const minutes = Number(match[1]) || 0;
-      const seconds = Number(match[2]) || 0;
-      const fractionRaw = match[3] ?? '';
-      const fraction = fractionRaw ? Number(fractionRaw) / 10 ** fractionRaw.length : 0;
-      times.push(minutes * 60 + seconds + fraction);
-    }
-
-    const content = line.replace(TIME_TAG, '').trim();
-    if (!times.length) {
-      lines.push({ time: null, text: content });
+    const prefix = /^(?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\][ \t]*)+/.exec(line)?.[0];
+    const parts = line.slice(prefix?.length ?? 0).split(BILINGUAL_GAP).map((part) => part.trim()).filter(Boolean);
+    const [content = '', ...translations] = parts;
+    if (!prefix) {
+      lines.push({ time: null, text: content, translations });
       continue;
     }
-    for (const time of times) lines.push({ time, text: content });
+    for (const [, minutes, seconds, fraction = ''] of prefix.matchAll(TIME_TAG)) {
+      const ms = (Number(minutes) * 60 + Number(seconds)) * 1000 + Number(fraction.padEnd(3, '0'));
+      const existing = timed.get(ms);
+      if (!existing) {
+        timed.set(ms, { time: ms / 1000, text: content, translations });
+      } else if (content && !existing.text) {
+        existing.text = content;
+        existing.translations = translations;
+      } else if (content) {
+        const unique = new Set([existing.text, ...(existing.translations ?? []), content, ...translations]);
+        unique.delete(existing.text);
+        existing.translations = [...unique];
+      }
+    }
   }
 
-  const synced = lines.some((item) => item.time !== null);
+  const synced = timed.size > 0;
   if (synced) {
+    lines.push(...timed.values());
     lines.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
     if (offsetMs) {
       for (const item of lines) {
@@ -395,28 +403,10 @@ function renderList(state: PlayerSnapshot): void {
 
 /* ---------------- 歌词 ---------------- */
 
-/** 双语歌词用两个以上空格把原文和译文连在同一行（网易云/QQ 的惯例） */
-const BILINGUAL_GAP = /\s{2,}/;
-
-/**
- * 一句歌词 → 行内 HTML。
- * 双语时拆成原文 / 译文两行（译文小一号、淡一点）。
- * 以前这里还复制一层 data-text 用 clip-path 做逐字扫光，现在不要了：
- * LRC 只精确到整句，长句换行时扫光会在两行之间一起扫，反而不如整句点亮。
- */
-function lyricInner(text: string): string {
-  const parts = text
-    .split(BILINGUAL_GAP)
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-  if (parts.length < 2) {
-    return `<span class="mu-lyric__row">${escapeHtml(text)}</span>`;
-  }
-
+function lyricInner({ text, translations = [] }: LyricLine): string {
   return (
-    `<span class="mu-lyric__row">${escapeHtml(parts[0]!)}</span>` +
-    `<span class="mu-lyric__row mu-lyric__row--tr">${escapeHtml(parts.slice(1).join(' '))}</span>`
+    `<span class="mu-lyric__row">${escapeHtml(text || '♪')}</span>` +
+    translations.map((line) => `<span class="mu-lyric__row mu-lyric__row--tr">${escapeHtml(line)}</span>`).join('')
   );
 }
 
@@ -706,8 +696,7 @@ function syncActive(time: number, mode: MoveMode = 'auto'): void {
 
 /** 一句歌词在预览条里只留原文（双语的译文不占地方） */
 function barText(index: number): string {
-  const text = lyricLines[index]?.text ?? '';
-  return text.split(BILINGUAL_GAP)[0]?.trim() ?? '';
+  return lyricLines[index]?.text ?? '';
 }
 
 /**
@@ -1031,8 +1020,7 @@ function renderLyrics(song: PlayerSong | null): void {
   lyricsInner.innerHTML = parsed.lines
     .map((line, index) => {
       const timeAttr = line.time !== null ? ` data-time="${line.time}"` : '';
-      const text = line.text || '♪';
-      return `<span class="mu-lyric"${timeAttr} data-line="${index}">${lyricInner(text)}</span>`;
+      return `<span class="mu-lyric"${timeAttr} data-line="${index}">${lyricInner(line)}</span>`;
     })
     .join('');
 

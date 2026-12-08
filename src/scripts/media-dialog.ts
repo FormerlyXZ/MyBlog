@@ -15,7 +15,7 @@
  * ============================================================
  */
 
-import { getEditSession, openEditLogin, showToast } from '../utils/site';
+import { ApiError, getEditSession, openEditLogin, showToast } from '../utils/site';
 import { describeCompression, formatBytes } from '../utils/imaging';
 import { fileThumbnail } from '../utils/file-thumb';
 import {
@@ -51,6 +51,7 @@ export interface MediaDialogOptions {
   hint?: string;
   /** 标题栏文字，默认「媒体库」 */
   title?: string;
+  kind?: 'audio' | 'image';
 }
 
 export interface MediaPick {
@@ -128,6 +129,7 @@ interface State {
   uploading: boolean;
   stats: MediaStats | null;
   hint: string;
+  kind?: MediaDialogOptions['kind'];
   /** 预览当前看的是第几个（在 state.files 里的下标） */
   previewIndex: number;
 }
@@ -438,9 +440,10 @@ function renderGrid(): void {
   const folders = keyword
     ? state.folders.filter((folder) => folder.name.toLowerCase().includes(keyword))
     : state.folders;
-  const files = keyword
-    ? state.files.filter((file) => file.name.toLowerCase().includes(keyword))
-    : state.files;
+  const files = state.files.filter((file) =>
+    (!state.kind || previewKindOf(file) === state.kind) &&
+    (!keyword || file.name.toLowerCase().includes(keyword)),
+  );
 
   for (const folder of folders) grid.append(renderFolderTile(folder.name, folder.prefix));
   for (const file of files) grid.append(renderFileTile(file));
@@ -451,11 +454,11 @@ function renderGrid(): void {
     empty.classList.toggle('flex', total === 0);
   }
   const title = $('[data-media-empty-title]');
-  if (title) title.textContent = keyword ? '没有匹配的文件' : '这个目录还是空的';
+  if (title) title.textContent = keyword || state.kind ? '这一页没有匹配的文件' : '这个目录还是空的';
 
   if (more) {
-    more.classList.toggle('hidden', !state.cursor || Boolean(keyword));
-    more.classList.toggle('flex', Boolean(state.cursor) && !keyword);
+    more.classList.toggle('hidden', !state.cursor);
+    more.classList.toggle('flex', Boolean(state.cursor));
   }
 
   renderSelection();
@@ -1105,7 +1108,7 @@ function toggleSelect(key: string, onlyKey = false): void {
 function selectedFiles(): MediaFile[] {
   return state.selected
     .map((key) => state.files.find((file) => file.key === key))
-    .filter((file): file is MediaFile => Boolean(file));
+    .filter((file): file is MediaFile => Boolean(file && (!state.kind || previewKindOf(file) === state.kind)));
 }
 
 /* ============================================================
@@ -1633,6 +1636,7 @@ export async function openMediaDialog(options: MediaDialogOptions = {}): Promise
   state.mode = options.mode ?? 'manage';
   state.maxSelect = options.maxSelect ?? (state.mode === 'pick' ? 1 : 0);
   state.hint = options.hint ?? '';
+  state.kind = options.kind;
   state.folder = (options.folder ?? '').replace(/^\/+|\/+$/g, '');
   state.selected = [];
   state.batch = false;

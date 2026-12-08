@@ -17,7 +17,7 @@ import { onPageLoad } from './pageload';
 import { getEditSession, onEditAuthChange, showToast } from '../utils/site';
 import { getFile, putFile } from '../utils/github';
 import { uploadImage } from '../utils/media';
-import { registerPanelWriter } from './panel-save';
+import { registerPanelWriter, setPanelStatus } from './panel-save';
 
 const NAV_PATH = 'config/navigation.json';
 
@@ -41,6 +41,7 @@ let dirty = false;
 let loaded = false;
 let loading = false;
 let bound = false;
+const expandedItems = new WeakSet<NavItem>();
 /** 上一次点「上传图标」的是哪一条（gi / ii） */
 let pendingUpload: { gi: number; ii: number } | null = null;
 
@@ -56,8 +57,7 @@ function escapeHtml(value: string): string {
 }
 
 function setStatus(text: string): void {
-  const el = document.querySelector<HTMLElement>('[data-nav-status]');
-  if (el) el.textContent = text;
+  setPanelStatus('nav', text, text.endsWith('…') ? 'busy' : 'idle');
 }
 
 function markDirty(): void {
@@ -105,44 +105,36 @@ function normalize(raw: unknown): NavGroup[] {
 
 /* ---------------- 渲染 ---------------- */
 
-function itemHtml(item: NavItem, gi: number, ii: number, total: number): string {
-  const logo = item.logo ?? '';
-  const icon = item.icon ?? '';
-  const thumb = logo
-    ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.remove()" />`
-    : '';
+const chainIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m10 13 4-4m-6 7-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2 8a3.5 3.5 0 0 0 5 0l4-4a3.5 3.5 0 0 0-5-5l-1 1"/></svg>';
 
+function itemHtml(item: NavItem, gi: number, ii: number, total: number): string {
+  const coords = `data-gi="${gi}" data-ii="${ii}"`;
+  const name = escapeHtml(item.name || '新链接');
+  const logo = escapeHtml(item.logo ?? '');
   return `
-    <div class="na-item" data-gi="${gi}" data-ii="${ii}">
-      <span class="na-item__thumb" title="图标预览">${thumb}</span>
-      <div class="na-item__body">
-        <div class="na-item__row na-item__row--main">
-          <input class="input-pill" data-nav-field="name" data-gi="${gi}" data-ii="${ii}"
-                 value="${escapeHtml(item.name)}" placeholder="站点名称，如 南航官网" />
-          <input class="input-pill" data-nav-field="url" data-gi="${gi}" data-ii="${ii}"
-                 value="${escapeHtml(item.url)}" placeholder="https://…" />
+    <div class="na-link">
+      <details class="na-site" ${coords}${expandedItems.has(item) ? ' open' : ''}>
+        <summary>
+          <span class="na-item__thumb">${logo ? `<img src="${logo}" alt="" loading="lazy">` : chainIcon}</span>
+          <span class="na-site__label"><strong data-nav-preview-name>${name}</strong>
+            <small data-nav-preview-url>${escapeHtml(item.url || '添加网址')}</small></span>
+          <span class="na-site__chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="na-site__form">
+          <label>站点名称 <input class="input-pill" data-nav-field="name" ${coords} value="${escapeHtml(item.name)}"></label>
+          <label>网址 <input class="input-pill" type="url" data-nav-field="url" ${coords} value="${escapeHtml(item.url)}" placeholder="https://"></label>
+          <label class="na-site__wide">介绍 <input class="input-pill" data-nav-field="description" ${coords} value="${escapeHtml(item.description ?? '')}"></label>
+          <label>图标图片地址 <input class="input-pill" data-nav-field="logo" ${coords} value="${logo}"></label>
+          <label>备用 Iconify 图标 <input class="input-pill" data-nav-field="icon" ${coords} value="${escapeHtml(item.icon ?? '')}" placeholder="ri:github-line"></label>
+          <button type="button" class="btn-pill" data-nav-act="item-upload" ${coords}>上传图标</button>
+          <button type="button" class="btn-pill ma-danger" data-nav-act="item-del" ${coords}>移除链接</button>
         </div>
-        <div class="na-item__row">
-          <input class="input-pill" data-nav-field="description" data-gi="${gi}" data-ii="${ii}"
-                 value="${escapeHtml(item.description ?? '')}" placeholder="一句介绍：显示在卡片上的那两行" />
-        </div>
-        <div class="na-item__row na-item__row--icon">
-          <input class="input-pill" data-nav-field="logo" data-gi="${gi}" data-ii="${ii}"
-                 value="${escapeHtml(logo)}" placeholder="图标图片：/nav/xxx.png 或外链（可留空）" />
-          <input class="input-pill" data-nav-field="icon" data-gi="${gi}" data-ii="${ii}"
-                 value="${escapeHtml(icon)}" placeholder="图标名（没有图片时用）：ri:github-line" />
-          <button type="button" class="btn-pill px-3 py-1.5 text-xs" data-nav-act="item-upload" data-gi="${gi}" data-ii="${ii}">
-            上传图标
-          </button>
-        </div>
-      </div>
-      <div class="config-row-actions na-item__actions">
-        <button type="button" class="config-icon-btn" data-nav-act="item-up" data-gi="${gi}" data-ii="${ii}"
-                title="上移" ${ii === 0 ? 'disabled' : ''}>↑</button>
-        <button type="button" class="config-icon-btn" data-nav-act="item-down" data-gi="${gi}" data-ii="${ii}"
-                title="下移" ${ii === total - 1 ? 'disabled' : ''}>↓</button>
-        <button type="button" class="config-icon-btn" data-nav-act="item-del" data-gi="${gi}" data-ii="${ii}"
-                title="删除这个站点">✕</button>
+      </details>
+      <div class="config-row-actions na-link__sort">
+        <button type="button" class="config-icon-btn" data-nav-act="item-up" ${coords}
+                aria-label="上移 ${name}" title="上移" ${ii === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" class="config-icon-btn" data-nav-act="item-down" ${coords}
+                aria-label="下移 ${name}" title="下移" ${ii === total - 1 ? 'disabled' : ''}>↓</button>
       </div>
     </div>`;
 }
@@ -154,9 +146,9 @@ function groupHtml(group: NavGroup, gi: number): string {
     <section class="na-group" data-gi="${gi}">
       <div class="na-group__head">
         <input class="input-pill na-group__name" data-nav-field="category" data-gi="${gi}"
-               value="${escapeHtml(group.category)}" placeholder="分组名称，如 南航专区" />
+               value="${escapeHtml(group.category)}" placeholder="分组名称" aria-label="分组名称" />
         <input class="input-pill na-group__icon" data-nav-field="icon" data-gi="${gi}"
-               value="${escapeHtml(group.icon ?? '')}" placeholder="分组图标（Iconify，可留空）" />
+               value="${escapeHtml(group.icon ?? '')}" placeholder="分组图标" aria-label="分组 Iconify 图标" />
         <div class="config-row-actions">
           <button type="button" class="config-icon-btn" data-nav-act="group-up" data-gi="${gi}"
                   title="上移分组" ${gi === 0 ? 'disabled' : ''}>↑</button>
@@ -200,6 +192,8 @@ async function load(): Promise<void> {
     if (!file) {
       groups = [];
       fileSha = undefined;
+      dirty = false;
+      loaded = true;
       render();
       setStatus('仓库里还没有 config/navigation.json，保存时会新建');
       return;
@@ -262,14 +256,13 @@ async function save(): Promise<void> {
 
   setStatus('提交中…');
   try {
-    const latest = await getFile(NAV_PATH);
-    await putFile(
+    const updated = await putFile(
       NAV_PATH,
       `${JSON.stringify(list, null, 2)}\n`,
       'nav: 更新网站导航（config/navigation.json）',
-      latest?.sha ?? fileSha,
+      fileSha,
     );
-    fileSha = latest?.sha ?? fileSha;
+    fileSha = updated.sha;
     groups = list.map((group) => ({
       category: group.category,
       icon: group.icon ?? '',
@@ -318,7 +311,6 @@ async function uploadLogo(file: File, gi: number, ii: number): Promise<void> {
     item.logo = uploaded.url;
     markDirty();
     render();
-    setStatus('图标已上传，别忘了点「保存并提交」');
   } catch (error) {
     setStatus('');
     showToast(error instanceof Error ? error.message : '上传失败');
@@ -369,18 +361,6 @@ function bindDelegates(): void {
         return;
       }
 
-      if (target.closest('[data-nav-save]')) {
-        void save();
-        return;
-      }
-
-      if (target.closest('[data-nav-reload]')) {
-        if (dirty && !window.confirm('有未提交的改动，确定重新读取吗？')) return;
-        loaded = false;
-        void load();
-        return;
-      }
-
       const act = target.closest<HTMLElement>('[data-nav-act]');
       if (!act) return;
 
@@ -398,9 +378,14 @@ function bindDelegates(): void {
         markDirty();
         render();
       } else if (action === 'item-add') {
-        groups[gi]?.items.push({ name: '', url: '', description: '', logo: '', icon: '' });
+        const group = groups[gi];
+        if (!group) return;
+        const item: NavItem = { name: '', url: '' };
+        expandedItems.add(item);
+        group.items.push(item);
         markDirty();
         render();
+        groupsBox()?.querySelector<HTMLInputElement>(`[data-nav-field="name"][data-gi="${gi}"][data-ii="${group.items.length - 1}"]`)?.focus();
       } else if (action === 'item-up') moveItem(gi, ii, -1);
       else if (action === 'item-down') moveItem(gi, ii, 1);
       else if (action === 'item-del') {
@@ -447,14 +432,22 @@ function bindDelegates(): void {
     } else {
       const item = groups[gi]?.items[ii];
       if (!item) return;
-      if (field === 'name') item.name = value;
-      else if (field === 'url') item.url = value;
+      const details = target.closest<HTMLDetailsElement>('.na-site');
+      if (field === 'name') {
+        item.name = value;
+        const name = details?.querySelector('[data-nav-preview-name]');
+        if (name) name.textContent = value || '新链接';
+      } else if (field === 'url') {
+        item.url = value;
+        const url = details?.querySelector('[data-nav-preview-url]');
+        if (url) url.textContent = value || '添加网址';
+      }
       else if (field === 'description') item.description = value;
       else if (field === 'icon') item.icon = value;
       else if (field === 'logo') {
         item.logo = value;
         // 预览跟着输入走，不用整块重绘（重绘会丢焦点）
-        const thumb = target.closest('.na-item')?.querySelector<HTMLElement>('.na-item__thumb');
+        const thumb = details?.querySelector<HTMLElement>('.na-item__thumb');
         if (thumb) {
           thumb.innerHTML = value
             ? `<img src="${escapeHtml(value)}" alt="" loading="lazy" onerror="this.remove()" />`
@@ -465,8 +458,17 @@ function bindDelegates(): void {
     markDirty();
   });
 
+  document.addEventListener('toggle', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLDetailsElement) || !target.isConnected || !target.classList.contains('na-site')) return;
+    const item = groups[Number(target.dataset.gi)]?.items[Number(target.dataset.ii)];
+    if (!item) return;
+    if (target.open) expandedItems.add(item);
+    else expandedItems.delete(item);
+  }, true);
+
   onEditAuthChange(() => {
-    if (document.querySelector('[data-nav-admin]')) void load();
+    if (document.querySelector('[data-nav-admin]') && !dirty) void load();
   });
 }
 
@@ -479,17 +481,14 @@ function init(): void {
   bindDelegates();
   if (getEditSession() && !loaded && !loading) void load();
 
-  // 从别处带 #nav 过来时直接展开这个板块
-  if (window.location.hash === '#nav') {
-    document.querySelector<HTMLElement>('[data-config-tab="nav"]')?.click();
-  }
+
 }
 
 onPageLoad(init);
 
 /** 顶栏那颗保存按钮切到这一栏时，交给这里 */
 registerPanelWriter('nav', {
-  label: '网站导航',
+  reload: load,
   save,
   isDirty: () => dirty,
 });

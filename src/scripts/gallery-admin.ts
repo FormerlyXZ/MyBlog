@@ -34,7 +34,7 @@ import { ApiError, clearEditSession, getEditSession, onEditAuthChange, showToast
 import { commitFiles, getFile } from '../utils/github';
 import { deleteMedia, mediaKeyFromUrl, uploadImage } from '../utils/media';
 import { openMediaDialog } from './media-dialog';
-import { registerPanelWriter } from './panel-save';
+import { registerPanelWriter, setPanelStatus } from './panel-save';
 import {
   DEFAULT_SETTINGS,
   GALLERY_PATH,
@@ -115,17 +115,12 @@ function esc(value: string): string {
 }
 
 function setStatus(text: string, kind: 'idle' | 'busy' | 'saved' | 'error' = 'idle'): void {
-  const el = q<HTMLElement>('[data-galg-status]');
-  if (!el) return;
-  el.textContent = text;
-  el.dataset.kind = kind;
+  setPanelStatus('gallery', text, kind);
 }
 
 function markDirty(): void {
   state.dirty = true;
   setStatus('有未保存的改动', 'idle');
-  const saveBtn = q<HTMLElement>('[data-galg-save]');
-  if (saveBtn) saveBtn.classList.add('is-dirty');
 }
 
 /* ------------------------------------------------------------------ */
@@ -699,8 +694,6 @@ async function save(): Promise<void> {
 
   state.busy = true;
   setStatus('提交中…', 'busy');
-  const saveBtn = q<HTMLButtonElement>('[data-galg-save]');
-  if (saveBtn) saveBtn.disabled = true;
 
   try {
     // 展示分类只保留照片上真的有的标签（删照片 / 去标签之后，白名单里可能留着孤儿名字）
@@ -731,7 +724,6 @@ async function save(): Promise<void> {
     state.dirty = false;
     // 本地面板跟着写进去的那份对齐（白名单里被剪掉的孤儿标签不该还挂在界面上）
     state.railTags = railTags;
-    if (saveBtn) saveBtn.classList.remove('is-dirty');
 
     // 提交成功之后再清图床上的孤儿文件
     const stillUsed = new Set(
@@ -753,7 +745,6 @@ async function save(): Promise<void> {
     handleError(error, '保存失败');
   } finally {
     state.busy = false;
-    if (saveBtn) saveBtn.disabled = false;
   }
 }
 
@@ -1075,16 +1066,6 @@ function bind(): void {
       void pickFromLibrary();
       return;
     }
-    if (target.closest('[data-galg-save]')) {
-      void save();
-      return;
-    }
-    if (target.closest('[data-galg-reload]')) {
-      if (state.dirty && !window.confirm('有未保存的改动，确定重新读取吗？')) return;
-      void load();
-      return;
-    }
-
     /* --- 标签篮：⋯ 菜单里的动作 --- */
     const actBtn = target.closest<HTMLElement>('[data-galg-tag-act]');
     if (actBtn) {
@@ -1435,7 +1416,7 @@ onPageLoad(init);
 
 /** 顶栏那颗保存按钮切到这一栏时，交给这里 —— 写的是 config/gallery.json */
 registerPanelWriter('gallery', {
-  label: '照片墙',
+  reload: load,
   save,
   isDirty: () => state.dirty,
 });

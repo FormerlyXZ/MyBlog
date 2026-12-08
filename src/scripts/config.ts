@@ -21,7 +21,7 @@ import { clearEditSession, getEditSession, openEditLogin, showToast } from '../u
 import { getFile, putFile } from '../utils/github';
 import { uploadImage as uploadToHost } from '../utils/media';
 import { openMediaDialog } from './media-dialog';
-import { dirtyElsewhere, panelWriter } from './panel-save';
+import { panelStatus, panelWriter, setPanelStatus, type StatusKind } from './panel-save';
 
 type Json = Record<string, unknown>;
 
@@ -34,7 +34,9 @@ let fileSha: string | undefined;
 /** JSON 源码板块里有没有未同步进 config 的改动 */
 let jsonDirty = false;
 /** 当前在看哪一栏（顶栏保存要知道该写哪份文件） */
-let activePanelId: string | null = 'site';
+let activePanelId = 'site';
+let siteDirty = false;
+let toolbarBusy = false;
 
 /* ============================================================
    1. 路径读写 / 类型小工具
@@ -87,20 +89,13 @@ function configPath(): string {
 }
 
 /** 顶栏右侧那枚状态指示：文案尽量短，具体解释交给代码注释和字段字典 */
-type StatusKind = 'idle' | 'dirty' | 'saved' | 'busy' | 'error';
-
 function setStatus(text: string, kind: StatusKind = 'idle'): void {
-  const el = document.querySelector<HTMLElement>('[data-config-status]');
-  if (!el) return;
-  el.textContent = text;
-  el.classList.toggle('is-dirty', kind === 'dirty');
-  el.classList.toggle('is-saved', kind === 'saved');
-  el.classList.toggle('is-busy', kind === 'busy');
-  el.classList.toggle('is-error', kind === 'error');
+  setPanelStatus('site', text, kind);
 }
 
 function markDirty(): void {
-  setStatus('未保存', 'dirty');
+  siteDirty = true;
+  setStatus('有未提交的更改', 'dirty');
 }
 
 function renderGate(): void {
@@ -615,7 +610,8 @@ function showPanel(id: string): void {
   for (const tab of document.querySelectorAll<HTMLElement>('[data-config-tab]')) {
     const active = tab.dataset.configTab === id;
     tab.classList.toggle('is-active', active);
-    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (active) tab.setAttribute('aria-current', 'true');
+    else tab.removeAttribute('aria-current');
   }
   for (const panel of document.querySelectorAll<HTMLElement>('[data-config-panel]')) {
     panel.hidden = panel.dataset.configPanel !== id;
@@ -626,10 +622,9 @@ function showPanel(id: string): void {
   if (activeTab) {
     const titleEl = document.querySelector<HTMLElement>('[data-config-panel-title]');
     if (titleEl) titleEl.textContent = activeTab.querySelector('span')?.textContent?.trim() || '';
-    const fileEl = document.querySelector<HTMLElement>('[data-config-panel-file]');
-    if (fileEl) fileEl.textContent = activeTab.dataset.panelFile || '';
   }
-
+  const mobile = document.querySelector<HTMLSelectElement>('[data-config-mobile]');
+  if (mobile) mobile.value = id;
   syncTopbarSave();
 
   // 进 JSON 板块时把当前内存状态序列化过去，免得看到旧内容；
@@ -637,59 +632,59 @@ function showPanel(id: string): void {
   if (id === 'json' && !jsonDirty) syncJsonText();
 }
 
-/**
- * 顶栏那颗按钮的文案 / 状态指示跟着当前栏走。
- *
- * 照片墙、音乐库、网站导航各自是独立文件（gallery.json / music.json /
- * navigation.json），都有自己的保存逻辑。顶栏在这一栏时直接接管过来：
- * 文案改成「保存照片墙」之类，状态指示隐藏 —— 那一栏自己的状态行才是准的，
- * 顶栏再显示一个「没有改动」（其实说的是 site.json）只会让人误判。
- */
+function activeWriter() {
+  return panelWriter(activePanelId) ?? {
+    save: saveConfig,
+    reload: loadConfig,
+    isDirty: () => siteDirty || jsonDirty,
+  };
+}
+
 function syncTopbarSave(): void {
-  const writer = panelWriter(activePanelId);
-
-  const label = document.querySelector<HTMLElement>('[data-config-save] span');
-  if (label) label.textContent = writer ? `保存${writer.label}` : '保存并提交';
-
+  const key = panelWriter(activePanelId) ? activePanelId : 'site';
+  const status = panelStatus(key);
+  const dirty = activeWriter().isDirty();
+  const busy = toolbarBusy || status?.kind === 'busy';
   const statusEl = document.querySelector<HTMLElement>('[data-config-status]');
   if (statusEl) {
-    statusEl.hidden = Boolean(writer);
-    if (writer) statusEl.textContent = '';
+    statusEl.textContent = status?.text || (dirty ? '有未提交的更改' : '');
+    statusEl.className = 'cfg-status';
+    if (status?.kind && status.kind !== 'idle') statusEl.classList.add('is-' + status.kind);
+    else if (dirty) statusEl.classList.add('is-dirty');
+  }
+  const save = document.querySelector<HTMLButtonElement>('[data-config-save]');
+  const reload = document.querySelector<HTMLButtonElement>('[data-config-reload]');
+  if (save) save.disabled = busy || !dirty;
+  if (reload) reload.disabled = busy;
+}
+
+document.addEventListener('config:panel-status', syncTopbarSave);
+
+async function runToolbar(action: 'save' | 'reload'): Promise<void> {
+  if (toolbarBusy || !getEditSession()) return;
+  const writer = activeWriter();
+  if (action === 'save' && !writer.isDirty()) return;
+  if (action === 'reload' && writer.isDirty() && !window.confirm('从仓库读取会丢弃这一栏未提交的更改。继续读取吗？')) return;
+  toolbarBusy = true;
+  const body = document.querySelector<HTMLElement>('.cfg-body');
+  if (body) body.inert = true;
+  syncTopbarSave();
+  try {
+    await writer[action]();
+  } finally {
+    toolbarBusy = false;
+    if (body) body.inert = false;
+    syncTopbarSave();
   }
 }
 
-/**
- * 顶栏「保存并提交」的实际动作。
- *
- * 原则只有一条：保存你正在看的这一栏。
- *   · 照片墙 / 音乐库 / 网站导航 —— 调它们自己登记的保存逻辑
- *   · 其余栏 —— 都住在 config/site.json 里，走 saveConfig()
- *
- * 走 site.json 时如果别的栏还有没提交的改动，先提醒一句再提交，
- * 免得「以为一起存了，其实只存了站点配置」。
- */
-async function saveFromTopbar(): Promise<void> {
-  if (!getEditSession()) {
-    showToast('请先授权');
-    return;
-  }
-
-  const writer = panelWriter(activePanelId);
-  if (writer) {
-    await writer.save();
-    return;
-  }
-
-  const pending = dirtyElsewhere(activePanelId);
-  if (pending.length) {
-    const names = pending.map((item) => item.label).join('、');
-    const ok = window.confirm(
-      `${names}里还有没提交的改动。\n\n顶栏这颗保存的是站点配置（${configPath()}），不会把${names}一起提交。\n点「确定」只提交站点配置，点「取消」先去那一栏自己保存。`,
-    );
-    if (!ok) return;
-  }
-
-  await saveConfig();
+function choosePanel(id: string): void {
+  if (jsonDirty) syncFromJson(true);
+  const menu = document.querySelector<HTMLDetailsElement>('.cfg-mobile__menu');
+  if (menu) menu.open = false;
+  showPanel(id);
+  history.replaceState(history.state, '', '#' + id);
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function bindTabs(): void {
@@ -697,11 +692,13 @@ function bindTabs(): void {
     if (tab.dataset.bound === '1') continue;
     tab.dataset.bound = '1';
     tab.addEventListener('click', () => {
-      // 离开 JSON 板块前，把能解析的改动并回 config
-      if (jsonDirty) syncFromJson(true);
-      const id = tab.dataset.configTab;
-      if (id) showPanel(id);
+      if (tab.dataset.configTab) choosePanel(tab.dataset.configTab);
     });
+  }
+  const mobile = document.querySelector<HTMLSelectElement>('[data-config-mobile]');
+  if (mobile && !mobile.dataset.bound) {
+    mobile.dataset.bound = '1';
+    mobile.addEventListener('change', () => choosePanel(mobile.value));
   }
 }
 
@@ -785,6 +782,7 @@ async function loadConfig(): Promise<void> {
       return;
     }
     jsonDirty = false;
+    siteDirty = false;
     renderAll();
     bindFields(rootEl() as HTMLElement);
     bindImageFields(rootEl() as HTMLElement);
@@ -832,6 +830,7 @@ async function saveConfig(): Promise<void> {
     if (latest && latest.text === nextText) {
       fileSha = latest.sha;
       syncJsonText();
+      siteDirty = false;
       setStatus('没有改动', 'idle');
       showToast('配置没有改动，不用提交');
       return;
@@ -839,6 +838,7 @@ async function saveConfig(): Promise<void> {
     await putFile(path, nextText, 'config: 可视化编辑 site.json', latest?.sha ?? fileSha);
     fileSha = latest?.sha ?? fileSha;
     syncJsonText();
+    siteDirty = false;
     setStatus('已提交', 'saved');
     showToast('配置已提交，约 1 分钟后生效');
   } catch (error) {
@@ -864,7 +864,9 @@ function initConfig(): void {
   bindJsonBox();
   renderSocial();
   renderBannerImages();
-  syncTopbarSave();
+  const hash = location.hash.slice(1);
+  const tabs = [...root.querySelectorAll<HTMLElement>('[data-config-tab]')];
+  showPanel(tabs.some((tab) => tab.dataset.configTab === hash) ? hash : 'site');
 
   if (getEditSession()) {
     void loadConfig();
@@ -903,13 +905,12 @@ document.addEventListener(
     }
 
     if (target.closest('[data-config-reload]')) {
-      if (jsonDirty && !window.confirm('有未同步的 JSON 改动，确定重新读取吗？')) return;
-      void loadConfig();
+      void runToolbar('reload');
       return;
     }
 
     if (target.closest('[data-config-save]')) {
-      void saveFromTopbar();
+      void runToolbar('save');
       return;
     }
 

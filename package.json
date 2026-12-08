@@ -26,11 +26,15 @@
     "@iconify-json/lucide": "^1.2.146",
     "@iconify-json/material-symbols": "^1.2.95",
     "@iconify-json/ri": "^1.2.10",
+    "@mediabunny/aac-encoder": "^1.66.5",
     "astro": "^7.4.0",
     "astro-icon": "^1.2.0",
     "gray-matter": "^4.0.3",
     "marked": "^18.2.0",
+    "mediabunny": "^1.66.5",
     "mp4-muxer": "^5.2.2",
+    "music-metadata": "^13.1.0",
+    "sortablejs": "^1.15.7",
     "three": "^0.187.0"
   },
   "devDependencies": {
@@ -38,6 +42,7 @@
     "@fontsource/m-plus-rounded-1c": "^5.3.0",
     "@fontsource/zcool-kuaile": "^5.3.0",
     "@tailwindcss/typography": "^0.5.16",
+    "@types/sortablejs": "^1.15.9",
     "@types/three": "^0.187.0",
     "autoprefixer": "^10.4.20",
     "daisyui": "^4.12.23",

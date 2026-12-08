@@ -107,18 +107,6 @@
   font-weight: 650;
 }
 
-[data-config-root] .cfg-side__item.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  height: 1.05rem;
-  width: 2px;
-  translate: 0 -50%;
-  border-radius: 999px;
-  background-color: oklch(var(--p));
-}
-
 [data-config-root] .cfg-side__item svg {
   flex: none;
   height: 1rem;
@@ -162,14 +150,6 @@
   font-weight: 700;
   line-height: 1.35;
   letter-spacing: -0.01em;
-}
-
-[data-config-root] .cfg-topbar__file {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  line-height: 1.4;
-  color: oklch(var(--bc) / 38%);
 }
 
 [data-config-root] .cfg-topbar__actions {
@@ -697,78 +677,6 @@ html:has(.nav-shell.is-hidden) [data-config-root] .cfg-topbar {
    这里在设置页作用域内把它们拉回小圆角，脚本不用动。
    ============================================================ */
 
-[data-config-root] .ma-playlist,
-[data-config-root] .na-group {
-  border-radius: var(--cfg-radius-sm);
-  border-color: var(--cfg-field-border);
-  background-color: oklch(var(--b2) / 28%);
-}
-
-[data-config-root] .ma-row,
-[data-config-root] .na-item {
-  border-radius: var(--cfg-radius-sm);
-  background-color: oklch(var(--b2) / 38%);
-}
-
-[data-config-root] .ma-row__cover,
-[data-config-root] .na-item__thumb {
-  border-radius: var(--cfg-radius-xs);
-}
-
-/* 列表行里的输入框：跟小图标按钮等高，别把行撑太高 */
-[data-config-root] .ma-row__fields .input-pill,
-[data-config-root] .ma-playlist__name,
-[data-config-root] .na-group__name,
-[data-config-root] .na-item .input-pill {
-  height: 1.9rem;
-  font-size: 0.75rem;
-}
-
-/* 歌名 / 歌手 / 专辑三栏原来第三栏只有 5.2rem，专辑名会被截成两个字 */
-[data-config-root] .ma-row__fields {
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
-}
-
-/* ============================================================
-   ⑬ 歌词编辑器
-   ------------------------------------------------------------
-   改版前 min-height 只有 3.2rem（约两行），一首歌几十行歌词根本没法看。
-   现在折叠标题上直接给行数和时间轴条数，展开后是一个独立滚动的大框。
-   ============================================================ */
-
-[data-config-root] .ma-lyric-toggle {
-  display: block;
-  margin-top: 0.35rem;
-  font-size: 0.6875rem;
-  color: oklch(var(--bc) / 48%);
-  cursor: pointer;
-  user-select: none;
-}
-
-[data-config-root] .ma-lyric-toggle:hover {
-  color: oklch(var(--bc) / 78%);
-}
-
-[data-config-root] .ma-lyrics {
-  min-height: 14rem;
-  margin-top: 0.4rem;
-  border-radius: var(--cfg-radius-sm);
-  border: 1px solid var(--cfg-field-border);
-  background-color: var(--cfg-field-bg);
-  font-size: 0.75rem;
-  line-height: 1.7;
-  padding: 0.6rem 0.7rem;
-  resize: vertical;
-  color: oklch(var(--bc));
-  outline: none;
-}
-
-[data-config-root] .ma-lyrics:focus {
-  border-color: oklch(var(--p) / 70%);
-  box-shadow: 0 0 0 3px oklch(var(--p) / 15%);
-}
-
-/* 列表里的空态 */
 [data-config-root] .ma-empty,
 [data-config-root] .na-empty {
   border-radius: var(--cfg-radius-sm);
@@ -817,64 +725,6 @@ html:has(.nav-shell.is-hidden) [data-config-root] .cfg-topbar {
   }
 }
 
-/* 平板 / 手机：侧栏从竖排改成「分组纵向堆叠、组内换行」。
-   以前这里是横向滚动 + 隐藏滚动条，实测技术上能滚（scrollLeft 可设），
-   但滚动条看不见、桌面窄窗口用鼠标也横滑不了，实际就是「选不到」。
-   换行摊开之后所有分类都直接可见可点，不依赖任何手势。 */
-@media (max-width: 1023px) {
-  [data-config-root] .cfg-shell {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.9rem;
-  }
-
-  [data-config-root] .cfg-side {
-    position: static;
-    flex-direction: column;
-    gap: 0.4rem;
-    overflow: visible;
-  }
-
-  [data-config-root] .cfg-side__group {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-  }
-
-  /* 窄屏不显示分组标题：4 个标题加上换行会把分类条撑到 260px，
-     占掉三分之一屏高。chips 的先后顺序已经保留了分组关系。 */
-  [data-config-root] .cfg-side__title {
-    display: none;
-  }
-
-  [data-config-root] .cfg-side__item {
-    width: auto;
-    flex: none;
-    white-space: nowrap;
-    border: 1px solid var(--cfg-field-border);
-    background-color: var(--cfg-field-bg);
-    padding: 0.26rem 0.6rem;
-    font-size: 0.71875rem;
-    gap: 0.32rem;
-  }
-
-  [data-config-root] .cfg-side__item svg {
-    height: 0.875rem;
-    width: 0.875rem;
-  }
-
-  [data-config-root] .cfg-side__item.is-active::before {
-    display: none;
-  }
-
-  [data-config-root] .cfg-main {
-    max-width: none;
-  }
-
-  [data-config-root] .cfg-topbar {
-    padding: 0.55rem 1rem 0.6rem;
-  }
-}
-
 /* ============================================================
    ⑬ 照片墙（config/gallery.json）
    ------------------------------------------------------------
@@ -882,23 +732,6 @@ html:has(.nav-shell.is-hidden) [data-config-root] .cfg-topbar {
    下面是批量操作条 + 缩略图网格；卡片里的标记全由
    scripts/gallery-admin.ts 生成，这里只管长相。
    ============================================================ */
-
-[data-config-root] .galg-status[data-kind='busy'] {
-  color: oklch(var(--bc) / 55%);
-}
-
-[data-config-root] .galg-status[data-kind='saved'] {
-  color: oklch(var(--su, var(--p)));
-}
-
-[data-config-root] .galg-status[data-kind='error'] {
-  color: oklch(var(--er, var(--p)));
-}
-
-[data-config-root] .galg-save-dirty,
-[data-config-root] .btn-pill.is-dirty {
-  box-shadow: 0 0 0 2px oklch(var(--wa, var(--p)) / 45%);
-}
 
 [data-config-root] .galg-section {
   margin: 0.9rem 0 1rem;

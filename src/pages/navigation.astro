@@ -1,81 +1,50 @@
 ---
-/**
- * 导航页：南航相关的入口 + 常用工具站点
- * ------------------------------------------------------------
- * 数据来自 config/navigation.json：
- *   分组 category → 若干站点 { name, url, description, logo | icon }
- * 站长可以在 /config →「网站导航」里可视化增删改，保存即提交到仓库。
- *
- * 布局：一行两个卡片（手机一列），每张卡带站点自己的图标、
- * 一句介绍和域名；分类筛选 + 关键词过滤在前端完成（scripts/nav-filter.ts）。
- */
 import BaseLayout from '../layouts/BaseLayout.astro';
-import PageHeader from '../components/widgets/PageHeader.astro';
-import Sidebar from '../components/sidebar/Sidebar.astro';
 import EmptyState from '../components/widgets/EmptyState.astro';
 import SiteCard from '../components/nav/SiteCard.astro';
 import { Icon } from 'astro-icon/components';
-import { LINK_GROUPS, linkCategories } from '../utils/links';
+import { LINK_GROUPS } from '../utils/links';
 import { PAGE_TEXTS } from '../site.config';
+import '../styles/navigation.css';
 
 const text = PAGE_TEXTS.navigation ?? { title: '网站导航' };
-const categories = linkCategories();
 const total = LINK_GROUPS.reduce((sum, group) => sum + group.items.length, 0);
 ---
 
-<BaseLayout title={text.title} description={text.subtitle} pageId="navigation">
-  <Fragment slot="sidebar">
-    <Sidebar />
-  </Fragment>
-
-  <PageHeader title={text.title} subtitle={text.subtitle} meta={`${LINK_GROUPS.length} 个分类 · 共 ${total} 个`} />
-
-  <div data-link-page>
-    <!-- 筛选栏 -->
-    <div class="card-neu card-neu--flat mb-5 flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
-      <div class="relative flex-1">
-        <label class="sr-only" for="link-search">搜索导航</label>
-        <input
-          id="link-search"
-          type="search"
-          class="input-pill pr-9"
-          placeholder="搜索名称、介绍或网址…"
-          data-link-search
-        />
-        <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-base-content/35">
-          <Icon name="material-symbols:search-rounded" class="h-4 w-4" />
-        </span>
+<BaseLayout title={text.title} description={text.subtitle} pageId="navigation" sidebar={false} banner={false}>
+  <div class="link-directory" data-link-page>
+    <header class="link-directory__header">
+      <div>
+        <h1>{text.title}</h1>
+        {text.subtitle && <p>{text.subtitle}</p>}
       </div>
+      <label class="link-directory__search">
+        <Icon name="material-symbols:search-rounded" />
+        <span class="sr-only">搜索链接</span>
+        <input type="search" placeholder="搜索名称、介绍或网址" data-link-search />
+      </label>
+    </header>
 
-      <div class="flex flex-wrap items-center gap-1.5">
-        <button type="button" class="btn-pill text-xs" data-link-filter="全部" aria-pressed="true">
-          全部
+    <div class="link-directory__layout">
+      <nav class="link-directory__categories" aria-label="链接分类">
+        <button type="button" data-link-filter="全部" aria-pressed="true">
+          <Icon name="material-symbols:grid-view-outline-rounded" />
+          <span>全部链接</span><small>{total}</small>
         </button>
-        {
-          categories.map((category) => (
-            <button type="button" class="btn-pill text-xs" data-link-filter={category} aria-pressed="false">
-              {category}
-            </button>
-          ))
-        }
-      </div>
-    </div>
+        {LINK_GROUPS.map((group) => (
+          <button type="button" data-link-filter={group.category} aria-pressed="false">
+            <Icon name={group.icon || 'material-symbols:folder-outline'} />
+            <span>{group.category}</span><small>{group.items.length}</small>
+          </button>
+        ))}
+      </nav>
 
-    <p class="mb-3 text-xs text-base-content/40">
-      共 <span data-link-count>{total}</span> 个链接
-    </p>
-
-    <!-- 分组列表：一行三个站点卡 -->
-    <div class="flex flex-col gap-6">
-      {
-        LINK_GROUPS.map((group) => (
-          <section data-link-group>
-            <h2 class="section-title">
-              {group.icon && <Icon name={group.icon} class="h-4 w-4 text-primary" />}
-              <span>{group.category}</span>
-              <span class="text-xs font-normal tabular-nums text-base-content/35">{group.items.length}</span>
-            </h2>
-            <div class="grid gap-3 sm:grid-cols-2">
+      <div class="link-directory__results">
+        <p class="link-directory__count" role="status">共 <span data-link-count>{total}</span> 个链接</p>
+        {LINK_GROUPS.map((group) => (
+          <section class="link-directory__group" data-link-group>
+            <h2>{group.category}</h2>
+            <div class="link-directory__list">
               {group.items.map((item) => (
                 <SiteCard
                   name={item.name}
@@ -88,16 +57,15 @@ const total = LINK_GROUPS.reduce((sum, group) => sum + group.items.length, 0);
               ))}
             </div>
           </section>
-        ))
-      }
-    </div>
-
-    <div data-link-empty hidden>
-      <EmptyState
-        title="没有匹配的链接"
-        hint="换个关键词，或点「全部」看看。"
-        icon="material-symbols:search-off-rounded"
-      />
+        ))}
+        <div data-link-empty hidden>
+          <EmptyState
+            title="没有匹配的链接"
+            hint="试试其他关键词或分类"
+            icon="material-symbols:search-off-rounded"
+          />
+        </div>
+      </div>
     </div>
   </div>
 

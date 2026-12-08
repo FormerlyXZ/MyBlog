@@ -26,7 +26,7 @@ function initNavFilter(): void {
   /** 记录每张卡片的可搜索文本 */
   const haystack = new Map<HTMLElement, string>();
   for (const card of cards) {
-    haystack.set(card, (card.textContent ?? '').toLowerCase());
+    haystack.set(card, (card.dataset.linkText ?? card.textContent ?? '').toLowerCase());
   }
 
   const apply = () => {

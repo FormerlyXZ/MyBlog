@@ -1,30 +1,14 @@
-/**
- * /config → 音乐库
- * ============================================================
- * 站长在这里上传本地音乐：音频、封面、歌词。
- * 音频和封面存图床（Cloudflare R2，公网走 picture.melodyxz.top），
- * 仓库里只留 config/music.json 这份目录 —— 50 首歌也不会把仓库撑大。
- * 部署后由音乐页和左下角迷你碟片读取，全站不调用任何第三方音乐接口。
- *
- * 交互约定：
- *   · 改动先留在内存（draft），点「保存并提交」才真正上传 / 写仓库
- *   · 一次保存先传文件拿到地址，再把地址写进 music.json 一次提交，
- *     不会出现「配置改了、歌还没传上去」的半截状态
- *   · 选完音频会读一次时长，自动把文件名拆成「歌手 - 歌名」
- * ============================================================
- */
-
-import { onPageLoad } from './pageload';
+import Sortable from 'sortablejs';
+import { onBeforeSwap, onPageLoad } from './pageload';
 import { getEditSession, onEditAuthChange, showToast } from '../utils/site';
-import { commitFiles, getFile, type FileChange } from '../utils/github';
+import { commitFiles, getFile, putFile } from '../utils/github';
 import { importMedia, uploadFile, uploadImage } from '../utils/media';
-import { registerPanelWriter } from './panel-save';
+import { readMusicTags, type EmbeddedMusic } from '../utils/music-file';
+import { openMediaDialog } from './media-dialog';
+import { registerPanelWriter, setPanelStatus, type StatusKind } from './panel-save';
 
 const MUSIC_PATH = 'config/music.json';
-/** 单个音频上限（图床单文件上限 90MB，这里再留个更实用的门） */
-const MAX_AUDIO_BYTES = 40 * 1024 * 1024;
-
-/* ---------------- 数据模型 ---------------- */
+const MAX_AUDIO_BYTES = 90 * 1024 * 1024;
 
 interface DraftSong {
   id: string;
@@ -35,12 +19,8 @@ interface DraftSong {
   cover: string;
   duration: number;
   lyrics: string;
-  /* 还没提交的文件 */
   audioFile?: File;
   coverFile?: File;
-  /* 选完文件的本地预览地址 */
-  audioPreview?: string;
-  coverPreview?: string;
 }
 
 interface DraftPlaylist {
@@ -49,807 +29,741 @@ interface DraftPlaylist {
   description: string;
   cover: string;
   coverFile?: File;
-  coverPreview?: string;
   songs: DraftSong[];
 }
 
+interface Editor {
+  dialog: HTMLDialogElement;
+  playlist: DraftPlaylist;
+  original?: DraftSong;
+  song: DraftSong;
+  audioName: string;
+  remoteFile?: File;
+  tags?: EmbeddedMusic;
+  audioPreview?: string;
+  audioPreviewFile?: File;
+  coverPreview?: string;
+  busy: boolean;
+  request: AbortController;
+}
+
 let playlists: DraftPlaylist[] = [];
+let activePlaylistId: string | undefined;
+let editor: Editor | undefined;
+let sortable: Sortable | undefined;
+let visibleCovers: string[] = [];
+let fileSha: string | undefined;
 let dirty = false;
 let loading = false;
 let loaded = false;
-let boundDelegates = false;
-/** 正在上传 / 搬运时挡住重复点击 */
 let busy = false;
 
-/** 哪些行的「歌词」折叠块是展开的（重绘后要还原） */
-const openLyrics = new Set<string>();
+const musicNote = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><path d="M9 18V6l11-2v12M9 18a3 2 0 1 1-3-2c1.7 0 3 .9 3 2Zm11-2a3 2 0 1 1-3-2c1.7 0 3 .9 3 2Z"/></svg>';
+const grip = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>';
+const pencil = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><path d="m14.5 5.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z"/></svg>';
 
-/* ---------------- 小工具 ---------------- */
-
-function uid(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+function q<T extends HTMLElement = HTMLElement>(selector: string): T | null {
+  return document.querySelector<T>(selector);
 }
 
 function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function setStatus(text: string): void {
-  const el = document.querySelector<HTMLElement>('[data-ma-status]');
-  if (el) el.textContent = text;
+function uid(prefix: string): string {
+  return prefix + '-' + crypto.randomUUID();
+}
+
+function setStatus(text: string, kind: StatusKind = 'idle'): void {
+  setPanelStatus('music', text, kind);
 }
 
 function markDirty(): void {
   dirty = true;
-  setStatus('有未提交的改动');
+  setStatus('有未提交的更改', 'dirty');
 }
 
 function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  if (!Number.isFinite(seconds) || seconds <= 0) return '—';
   const total = Math.round(seconds);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function metaFromFileName(name: string): { title: string; artist: string } {
-  const base = name
-    .replace(/\.[^.]+$/, '')
-    .replace(/^\d+[\s._-]*/, '')
-    .trim();
-
-  const split = /^(.{1,40}?)\s*[-–—]\s*(.{1,60})$/.exec(base);
-  if (split) return { artist: split[1]!.trim(), title: split[2]!.trim() };
-  return { title: base || '未命名曲目', artist: '' };
+function fileName(url: string): string {
+  const name = url.split(/[?#]/)[0]?.split('/').pop() ?? '';
+  try { return decodeURIComponent(name); }
+  catch { return name; }
 }
 
-/** 读音频文件的时长（VBR 的一些格式读不到就算了，不阻塞流程） */
-function probeDuration(url: string): Promise<number> {
-  return new Promise((resolve) => {
-    const audio = new Audio();
-    let settled = false;
-    const finish = (value: number): void => {
-      if (settled) return;
-      settled = true;
-      resolve(Number.isFinite(value) && value > 0 ? value : 0);
-    };
-
-    audio.preload = 'metadata';
-    audio.addEventListener('loadedmetadata', () => finish(audio.duration), { once: true });
-    audio.addEventListener('error', () => finish(0), { once: true });
-    window.setTimeout(() => finish(audio.duration), 8000);
-    audio.src = url;
-  });
+function audioMime(name: string): string {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return ({
+    flac: 'audio/flac', mp3: 'audio/mpeg', m4a: 'audio/mp4', alac: 'audio/mp4',
+    aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg',
+    aiff: 'audio/aiff', wma: 'audio/x-ms-wma', ape: 'audio/ape',
+  } as Record<string, string>)[ext] ?? '';
 }
 
-/* ---------------- 读写仓库 ---------------- */
+function fallbackTags(name: string): EmbeddedMusic {
+  const base = name.replace(/\.[^\.]+$/, '');
+  const [title, ...artists] = base.split(/\s+[-–—]\s+/);
+  return { title: title?.trim(), artist: artists.join(' - ').trim() };
+}
+
+function selectedPlaylist(): DraftPlaylist | undefined {
+  return playlists.find((playlist) => playlist.id === activePlaylistId) ?? playlists[0];
+}
 
 function normalizeSong(raw: Record<string, unknown>): DraftSong {
   return {
-    id: String(raw.id ?? '') || uid('song'),
+    id: String(raw.id || uid('song')),
     title: String(raw.title ?? ''),
     artist: String(raw.artist ?? ''),
     album: String(raw.album ?? ''),
     src: String(raw.src ?? ''),
     cover: String(raw.cover ?? ''),
-    duration: Number(raw.duration) > 0 ? Number(raw.duration) : 0,
+    duration: Math.max(0, Number(raw.duration) || 0),
     lyrics: String(raw.lyrics ?? ''),
   };
 }
 
 function normalizePlaylist(raw: Record<string, unknown>): DraftPlaylist {
-  const songs = Array.isArray(raw.songs) ? raw.songs : [];
   return {
-    id: String(raw.id ?? '') || uid('list'),
+    id: String(raw.id || uid('list')),
     name: String(raw.name ?? ''),
     description: String(raw.description ?? ''),
     cover: String(raw.cover ?? ''),
-    songs: songs
-      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-      .map(normalizeSong),
+    songs: Array.isArray(raw.songs) ? raw.songs.filter((item) => item && typeof item === 'object').map(normalizeSong) : [],
   };
 }
 
 async function load(): Promise<void> {
-  if (loading || !getEditSession()) return;
+  if (loading || busy || !getEditSession()) return;
   loading = true;
-  setStatus('读取中…');
+  setStatus('正在读取…', 'busy');
   try {
     const file = await getFile(MUSIC_PATH);
-    if (file) {
-      const parsed = JSON.parse(file.text) as { playlists?: unknown };
-      const list = Array.isArray(parsed.playlists) ? parsed.playlists : [];
-      playlists = list
-        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-        .map(normalizePlaylist);
-      setStatus('已读取最新音乐库');
-    } else {
-      playlists = [];
-      setStatus('仓库里还没有 music.json，保存时会自动创建');
-    }
+    const parsed = file ? JSON.parse(file.text) : { playlists: [] };
+    if (!Array.isArray(parsed.playlists)) throw new Error('音乐库配置缺少歌单数组');
+    playlists = parsed.playlists.filter((item: unknown) => item && typeof item === 'object').map(normalizePlaylist);
+    fileSha = file?.sha;
     loaded = true;
     dirty = false;
     render();
+    setStatus('已同步', 'saved');
   } catch (error) {
-    setStatus('');
+    const box = q('[data-ma-playlists]');
+    if (box && !loaded) box.innerHTML = '<p class="ma-empty">读取音乐库失败，请从仓库重新读取。</p>';
+    setStatus('读取失败', 'error');
     showToast(error instanceof Error ? error.message : '音乐库读取失败');
-    // 别让面板一直停在「读取中…」
-    const box = document.querySelector<HTMLElement>('[data-ma-playlists]');
-    if (box && !playlists.length) {
-      box.innerHTML =
-        '<div class="ma-empty">读取失败，点「重新读取」再试一次；如果提示授权失效，先退出写作授权再用 GitHub 重新授权。</div>';
-    }
   } finally {
     loading = false;
   }
 }
 
-/* ---------------- 渲染 ---------------- */
-
-/**
- * 图床文件名是 percent-encoded 的（中文歌名会变成一大串 %E6%9B%B2…），
- * 直接显示会像乱码。解一下再给人看；解不开就原样返回。
- */
-function prettyFileName(url: string): string {
-  const base = url.split('/').pop() ?? url;
-  try {
-    return decodeURIComponent(base);
-  } catch {
-    return base;
+function art(url: string, file?: File): string {
+  if (file) {
+    url = URL.createObjectURL(file);
+    visibleCovers.push(url);
   }
+  return `<span class="ma-art">${url ? `<img src="${escapeHtml(url)}" alt="" loading="lazy" draggable="false">` : musicNote}</span>`;
 }
 
-function coverCell(
-  src: string,
-  preview: string | undefined,
-  attrs: string,
-): string {
-  const url = preview || src;
-  const inner = url
-    ? `<img src="${escapeHtml(url)}" alt="" loading="lazy">`
-    : `<span class="text-[0.5625rem] leading-tight tracking-wide">封面</span>`;
-  return `<button type="button" class="ma-row__cover" title="上传封面" ${attrs}>${inner}</button>`;
+function cleanRows(): void {
+  sortable?.destroy();
+  sortable = undefined;
+  for (const url of visibleCovers) URL.revokeObjectURL(url);
+  visibleCovers = [];
 }
 
-function songRow(song: DraftSong, pi: number, si: number): string {
-  const key = `${pi}:${si}`;
-  const audioName = song.audioFile
-    ? song.audioFile.name
-    : song.src
-      ? prettyFileName(song.src)
-      : '还没有音频文件，点右上「音频」上传';
-  const audioSrc = song.audioPreview || song.src;
-  const duration = formatDuration(song.duration);
-
-  /* 歌词折叠标题上直接给出行数和时间轴条数 —— 展开之前就知道里面是什么情况 */
-  const lyricLines = song.lyrics ? song.lyrics.split(/\r?\n/).filter((line) => line.trim()).length : 0;
-  const lyricBeats = song.lyrics
-    ? (song.lyrics.match(/\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g) ?? []).length
-    : 0;
-  const lyricSummary = !song.lyrics
-    ? '歌词 · 空'
-    : lyricBeats
-      ? `歌词 · ${lyricLines} 行 / ${lyricBeats} 条时间轴`
-      : `歌词 · ${lyricLines} 行（纯文本，只滚动不跟唱）`;
-
-  return `
-    <div class="ma-row" data-row data-pi="${pi}" data-si="${si}">
-      ${coverCell(song.cover, song.coverPreview, `data-ma-upload="cover" data-pi="${pi}" data-si="${si}"`)}
-
-      <div class="ma-row__fields">
-        <input class="input-pill px-2.5 py-1.5 text-xs" data-ma-field="title" data-pi="${pi}" data-si="${si}"
-          value="${escapeHtml(song.title)}" placeholder="歌名" aria-label="歌名">
-        <input class="input-pill px-2.5 py-1.5 text-xs" data-ma-field="artist" data-pi="${pi}" data-si="${si}"
-          value="${escapeHtml(song.artist)}" placeholder="歌手" aria-label="歌手">
-        <input class="input-pill px-2.5 py-1.5 text-xs" data-ma-field="album" data-pi="${pi}" data-si="${si}"
-          value="${escapeHtml(song.album)}" placeholder="专辑（可选）" aria-label="专辑">
-      </div>
-
-      <div class="ma-row__actions">
-        <button type="button" class="btn-pill px-2.5 py-1 text-[0.6875rem]" data-ma-upload="audio" data-pi="${pi}" data-si="${si}">
-          ${song.audioFile ? '更换音频' : '音频'}
-        </button>
-        <button type="button" class="config-icon-btn" data-ma-remove-song data-pi="${pi}" data-si="${si}" title="删除这首歌">
-          <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12H7L6 9z"/></svg>
-        </button>
-      </div>
-
-      <div class="ma-audio">
-        <span class="ma-audio__name">${escapeHtml(audioName)}</span>
-        ${duration ? `<span class="shrink-0">${duration}</span>` : ''}
-        ${
-          audioSrc
-            ? `<audio class="ma-audio__player" controls preload="none" src="${escapeHtml(audioSrc)}"></audio>`
-            : ''
-        }
-      </div>
-
-      <details class="w-full" ${openLyrics.has(key) ? 'open' : ''} data-ma-details data-pi="${pi}" data-si="${si}">
-        <summary class="ma-lyric-toggle">
-          ${lyricSummary}
-        </summary>
-        <textarea class="ma-lyrics" data-ma-field="lyrics" data-pi="${pi}" data-si="${si}"
-          spellcheck="false" placeholder="[00:12.34]第一句歌词&#10;[00:16.90]第二句歌词&#10;&#10;（也可以直接贴纯文本，那样只滚动、不跟唱）">${escapeHtml(song.lyrics)}</textarea>
-        <div class="mt-1 flex flex-wrap items-center gap-2">
-          <button type="button" class="btn-pill" data-ma-upload="lrc" data-pi="${pi}" data-si="${si}">
-            上传 .lrc 文件
-          </button>
-        </div>
-      </details>
-
-      <input type="file" accept="audio/*" hidden data-ma-file="audio" data-pi="${pi}" data-si="${si}">
-      <input type="file" accept="image/*" hidden data-ma-file="cover" data-pi="${pi}" data-si="${si}">
-      <input type="file" accept=".lrc,.txt,text/plain" hidden data-ma-file="lrc" data-pi="${pi}" data-si="${si}">
-    </div>`;
-}
-
-function playlistCard(playlist: DraftPlaylist, pi: number): string {
-  const songs = playlist.songs.map((song, si) => songRow(song, pi, si)).join('');
-  return `
-    <div class="ma-playlist" data-card data-pi="${pi}">
-      <div class="ma-playlist__head">
-        ${coverCell(playlist.cover, playlist.coverPreview, `data-ma-upload="playlist-cover" data-pi="${pi}"`)}
-        <input class="input-pill ma-playlist__name px-2.5 py-1.5 text-xs" data-ma-field="name" data-pi="${pi}"
-          value="${escapeHtml(playlist.name)}" placeholder="歌单名，例如「写代码时听」" aria-label="歌单名">
-        <input class="input-pill min-w-[8rem] flex-1 px-2.5 py-1.5 text-xs" data-ma-field="description" data-pi="${pi}"
-          value="${escapeHtml(playlist.description)}" placeholder="一句话介绍（可选）" aria-label="歌单介绍">
-        <button type="button" class="btn-pill px-3 py-1.5 text-xs" data-ma-add-song data-pi="${pi}">
-          <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z"/></svg>
-          <span>添加歌曲</span>
-        </button>
-        <button type="button" class="config-icon-btn" data-ma-remove-playlist data-pi="${pi}" title="删除整个歌单">
-          <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12H7L6 9z"/></svg>
-        </button>
-      </div>
-      <div class="flex flex-col">
-        ${songs || '<p class="ma-empty">这个歌单还是空的，点「添加歌曲」开始。</p>'}
-      </div>
-      <input type="file" accept="image/*" hidden data-ma-file="playlist-cover" data-pi="${pi}">
-    </div>`;
+function songRow(song: DraftSong): string {
+  const title = escapeHtml(song.title || '未命名曲目');
+  const subtitle = [song.artist, song.album].filter(Boolean).map(escapeHtml).join(' · ');
+  return `<li class="ma-track" data-id="${escapeHtml(song.id)}">
+    <button type="button" class="ma-grip config-icon-btn" data-ma-grip aria-label="调整《${title}》的顺序" aria-keyshortcuts="ArrowUp ArrowDown" title="按住拖动，或用上、下方向键">${grip}</button>
+    ${art(song.cover, song.coverFile)}
+    <button type="button" class="ma-track__title" data-ma-edit>
+      <strong>${title}</strong>${subtitle ? `<span>${subtitle}</span>` : ''}
+    </button>
+    <span class="ma-track__time">${formatDuration(song.duration)}</span>
+    <button type="button" class="config-icon-btn ma-track__edit" data-ma-edit aria-label="编辑《${title}》" title="编辑歌曲">${pencil}</button>
+  </li>`;
 }
 
 function render(): void {
-  const box = document.querySelector<HTMLElement>('[data-ma-playlists]');
-  if (!box) return;
+  const box = q('[data-ma-playlists]');
+  const select = q<HTMLSelectElement>('[data-ma-playlist]');
+  if (!box || !select) return;
+  cleanRows();
+  const playlist = selectedPlaylist();
+  activePlaylistId = playlist?.id;
+  select.replaceChildren(...playlists.map(({ name, id }) => new Option(name || '未命名歌单', id)));
+  if (playlist) select.value = playlist.id;
+  const switcher = select.closest('label');
+  if (switcher) switcher.hidden = !playlist;
+  const migrate = q<HTMLButtonElement>('[data-ma-migrate]');
+  if (migrate) migrate.hidden = !playlists.some((list) => list.cover.startsWith('/') ||
+    list.songs.some((song) => song.src.startsWith('/') || song.cover.startsWith('/')));
 
-  if (!playlists.length) {
-    box.innerHTML = `
-      <div class="ma-empty">
-        还没有歌单。<br>
-        点左上「新建歌单」，再往里「添加歌曲」，选好音频文件后点「保存并提交」就行。
-      </div>`;
+  if (!playlist) {
+    box.innerHTML = '<p class="ma-empty">新建一个歌单，就可以添加歌曲。</p>';
     return;
   }
-
-  box.innerHTML = playlists.map(playlistCard).join('');
-}
-
-/* ---------------- 事件 ---------------- */
-
-function songAt(pi: number, si: number): DraftSong | undefined {
-  return playlists[pi]?.songs[si];
-}
-
-async function handleFile(input: HTMLInputElement): Promise<void> {
-  const file = input.files?.[0];
-  input.value = '';
-  if (!file) return;
-
-  const pi = Number(input.dataset.pi);
-  const si = Number(input.dataset.si);
-  const kind = input.dataset.maFile;
-  const playlist = playlists[pi];
-  if (!playlist) return;
-
-  if (kind === 'playlist-cover') {
-    if (!file.type.startsWith('image/')) {
-      showToast('封面要选图片文件');
-      return;
-    }
-    if (playlist.coverPreview) URL.revokeObjectURL(playlist.coverPreview);
-    playlist.coverFile = file;
-    playlist.coverPreview = URL.createObjectURL(file);
-    markDirty();
-    render();
-    return;
-  }
-
-  const song = songAt(pi, si);
-  if (!song) return;
-
-  if (kind === 'audio') {
-    if (file.size > MAX_AUDIO_BYTES) {
-      showToast('音频太大了（超过 40MB），建议先压一下码率');
-      return;
-    }
-    if (song.audioPreview) URL.revokeObjectURL(song.audioPreview);
-    song.audioFile = file;
-    song.audioPreview = URL.createObjectURL(file);
-
-    // 顺手指一下歌名、时长
-    const meta = metaFromFileName(file.name);
-    if (!song.title.trim()) song.title = meta.title;
-    if (!song.artist.trim() && meta.artist) song.artist = meta.artist;
-
-    markDirty();
-    render();
-    setStatus('正在读取音频时长…');
-    song.duration = await probeDuration(song.audioPreview);
-    if (song.duration) {
-      setStatus('有未提交的改动');
-      render();
-    } else {
-      setStatus('没读到时长，不影响播放');
-    }
-    return;
-  }
-
-  if (kind === 'cover') {
-    if (!file.type.startsWith('image/')) {
-      showToast('封面要选图片文件');
-      return;
-    }
-    if (song.coverPreview) URL.revokeObjectURL(song.coverPreview);
-    song.coverFile = file;
-    song.coverPreview = URL.createObjectURL(file);
-    markDirty();
-    render();
-    return;
-  }
-
-  if (kind === 'lrc') {
-    try {
-      song.lyrics = await file.text();
-      openLyrics.add(`${pi}:${si}`);
+  box.innerHTML = `<div class="ma-listhead">
+    ${art(playlist.cover, playlist.coverFile)}
+    <div><h2>${escapeHtml(playlist.name || '未命名歌单')}</h2><p>${playlist.songs.length} 首歌曲</p></div>
+    <div class="ma-listhead__actions">
+      <button type="button" class="btn-pill" data-ma-playlist-settings>歌单设置</button>
+      <button type="button" class="btn-pill btn-pill--active" data-ma-add-song>添加歌曲</button>
+    </div>
+  </div>
+  <div class="ma-listsettings" data-ma-list-settings hidden>
+    <label>歌单名<input class="input-pill" data-ma-playlist-field="name" value="${escapeHtml(playlist.name)}"></label>
+    <label>简介<input class="input-pill" data-ma-playlist-field="description" value="${escapeHtml(playlist.description)}"></label>
+    <div class="ma-editor__actions">
+      <button type="button" class="btn-pill" data-ma-playlist-cover>上传歌单封面</button>
+      <input type="file" accept="image/*" data-ma-playlist-file hidden>
+      <button type="button" class="btn-pill ma-danger" data-ma-remove-playlist>删除歌单</button>
+    </div>
+  </div>
+  ${playlist.songs.length ? `
+    <p class="ma-sort-hint">按住左侧手柄拖动排序，或聚焦手柄后按 ↑ / ↓。</p>
+    <ol class="ma-tracks" data-ma-tracks>${playlist.songs.map(songRow).join('')}</ol>
+  ` : '<p class="ma-empty">歌单是空的。选一首歌开始吧。</p>'}`;
+  const list = box.querySelector<HTMLElement>('[data-ma-tracks]');
+  if (!list) return;
+  sortable = Sortable.create(list, {
+    handle: '[data-ma-grip]', forceFallback: true, fallbackOnBody: true,
+    delay: 180, delayOnTouchOnly: false, touchStartThreshold: 5, fallbackTolerance: 4,
+    animation: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 190,
+    easing: 'cubic-bezier(.2,.7,.25,1)', ghostClass: 'ma-track--ghost',
+    fallbackClass: 'ma-track--dragging', scrollSensitivity: 145, scrollSpeed: 16,
+    onEnd({ oldIndex, newIndex }) {
+      if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return;
+      const [moved] = playlist.songs.splice(oldIndex, 1);
+      if (moved) playlist.songs.splice(newIndex, 0, moved);
       markDirty();
-      render();
-      showToast('歌词已读入，记得保存并提交');
-    } catch {
-      showToast('这个歌词文件读不出来');
-    }
-  }
+    },
+  });
 }
 
-interface MusicPayload {
-  data: { playlists: unknown[] };
-  /** 因为没有音频被跳过的数量 */
-  dropped: number;
-  /** 还没选音频的条目数量 */
-  missingAudio: number;
+function field<T extends HTMLInputElement | HTMLTextAreaElement = HTMLInputElement>(state: Editor, name: string): T {
+  return state.dialog.querySelector<T>(`[name="${name}"]`)!;
 }
 
-/** 把内存里的歌单整理成要写进 music.json 的形状（save 和迁移共用） */
-function buildPayload(): MusicPayload {
-  let dropped = 0;
-  let missingAudio = 0;
+function editorStatus(state: Editor, text: string, isError = false): void {
+  const node = state.dialog.querySelector<HTMLElement>('[data-ma-editor-status]')!;
+  node.textContent = text;
+  node.classList.toggle('is-error', isError);
+}
 
-  for (const playlist of playlists) {
-    for (const song of playlist.songs) {
-      if (!song.src) {
-        missingAudio += 1;
-        song.title = song.title || '待补充';
-      }
-    }
+function setEditorBusy(state: Editor, value: boolean): void {
+  state.busy = value;
+  state.dialog.querySelector<HTMLElement>('.ma-editor__body')!.inert = value;
+  state.dialog.querySelector<HTMLButtonElement>('[data-ma-apply]')!.disabled = value;
+}
+
+function updateAssetPreview(state: Editor): void {
+  const { song, dialog } = state;
+  if (state.audioPreviewFile !== song.audioFile) {
+    if (state.audioPreview) URL.revokeObjectURL(state.audioPreview);
+    state.audioPreview = song.audioFile ? URL.createObjectURL(song.audioFile) : undefined;
+    state.audioPreviewFile = song.audioFile;
   }
+  if (state.coverPreview) URL.revokeObjectURL(state.coverPreview);
+  state.coverPreview = song.coverFile ? URL.createObjectURL(song.coverFile) : undefined;
+  const cover = state.coverPreview || song.cover;
+  dialog.querySelector('[data-ma-preview-cover]')!.innerHTML =
+    cover ? `<img src="${escapeHtml(cover)}" alt="">` : musicNote;
+  dialog.querySelector('[data-ma-audio-name]')!.textContent = state.audioName || '还未选择音频';
+  const audio = dialog.querySelector<HTMLAudioElement>('[data-ma-preview-audio]')!;
+  const audioSrc = state.audioPreview || song.src;
+  if ((audio.getAttribute('src') || '') !== audioSrc) {
+    if (audioSrc) audio.src = audioSrc;
+    else { audio.removeAttribute('src'); audio.load(); }
+  }
+  audio.hidden = !audioSrc;
+  const compression = dialog.querySelector<HTMLInputElement>('[data-ma-compress]')!;
+  compression.disabled = !(song.audioFile || state.remoteFile);
+  if (compression.disabled) compression.checked = false;
+}
 
-  const data = {
-    playlists: playlists
-      .map((playlist) => ({
-        id: playlist.id,
-        name: playlist.name.trim() || '未命名歌单',
-        description: playlist.description.trim() || undefined,
-        cover: playlist.cover || undefined,
-        songs: playlist.songs
-          // 没有音频的条目直接丢掉（否则线上会有一首点不开的歌）
-          .filter((song) => {
-            if (song.src) return true;
-            dropped += 1;
-            return false;
-          })
-          .map((song) => ({
-            id: song.id,
-            title: song.title.trim() || '未命名曲目',
-            artist: song.artist.trim() || '未知艺术家',
-            album: song.album.trim() || undefined,
-            src: song.src,
-            cover: song.cover || undefined,
-            duration: song.duration > 0 ? Math.round(song.duration) : undefined,
-            lyrics: song.lyrics.trim() || undefined,
-          })),
-      }))
-      // 一个歌单都没有歌就别留在配置里
-      .filter((playlist) => playlist.songs.length > 0),
+function openEditor(playlist: DraftPlaylist, song?: DraftSong): void {
+  const dialog = q<HTMLDialogElement>('[data-ma-editor]');
+  if (!dialog || dialog.open || busy || loading) return;
+  const state: Editor = {
+    dialog, playlist, original: song, song: song ? { ...song } : normalizeSong({}),
+    audioName: song?.audioFile?.name || fileName(song?.src || ''),
+    busy: false, request: new AbortController(),
   };
+  editor = state;
+  dialog.querySelector<HTMLFormElement>('form')!.reset();
+  dialog.querySelector('[data-ma-editor-title]')!.textContent = song ? '编辑歌曲' : '添加歌曲';
+  dialog.querySelector('[data-ma-apply]')!.textContent = song ? '应用更改' : '添加到歌单';
+  dialog.querySelector<HTMLButtonElement>('[data-ma-apply]')!.disabled = false;
+  dialog.querySelector<HTMLButtonElement>('[data-ma-use-tags]')!.hidden = true;
+  const oldDelete = dialog.querySelector('[data-ma-remove-song]');
+  oldDelete?.remove();
+  if (song) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn-pill ma-danger';
+    remove.dataset.maRemoveSong = '';
+    remove.textContent = '移出歌单';
+    dialog.querySelector('.ma-editor__footer')?.prepend(remove);
+  }
+  for (const name of ['title', 'artist', 'album', 'lyrics'] as const) field(state, name).value = state.song[name];
+  field(state, 'duration').value = state.song.duration ? String(Math.round(state.song.duration)) : '';
+  editorStatus(state, '');
+  updateAssetPreview(state);
+  dialog.showModal();
+  field(state, 'title').focus();
+}
 
-  return { data, dropped, missingAudio };
+function closeEditor(): void {
+  const state = editor;
+  if (!state) return;
+  editor = undefined;
+  state.request.abort();
+  const audio = state.dialog.querySelector<HTMLAudioElement>('[data-ma-preview-audio]');
+  audio?.pause();
+  audio?.removeAttribute('src');
+  audio?.load();
+  if (state.audioPreview) URL.revokeObjectURL(state.audioPreview);
+  if (state.coverPreview) URL.revokeObjectURL(state.coverPreview);
+  state.dialog.close();
+}
+
+function applyTags(state: Editor, tags: EmbeddedMusic, overwrite: boolean): void {
+  for (const key of ['title', 'artist', 'album', 'lyrics'] as const) {
+    const target = field(state, key);
+    if (tags[key] && (overwrite || !target.value.trim())) target.value = tags[key];
+  }
+  if (tags.duration && Number.isFinite(tags.duration)) field(state, 'duration').value = String(Math.round(tags.duration));
+  if (tags.cover && (overwrite || (!state.song.cover && !state.song.coverFile))) {
+    state.song.cover = '';
+    state.song.coverFile = tags.cover;
+  }
+}
+
+async function takeAudio(state: Editor, input: File | { url: string; name: string; type: string; size: number }): Promise<void> {
+  const local = input instanceof File;
+  const name = input.name;
+  const mime = input.type.startsWith('audio/') ? input.type : audioMime(name);
+  if (!mime || (local && input.size === 0)) {
+    editorStatus(state, '请选择有效的音频文件。', true);
+    return;
+  }
+  if (local && input.size > MAX_AUDIO_BYTES) {
+    editorStatus(state, '此文件超过图床的 90 MB 上传上限。请先在本地压缩。', true);
+    return;
+  }
+
+  state.song.audioFile = local ? (input.type === mime ? input : new File([input], name, { type: mime })) : undefined;
+  state.song.src = local ? '' : input.url;
+  state.audioName = name;
+  state.remoteFile = undefined;
+  state.tags = undefined;
+  state.dialog.querySelector<HTMLButtonElement>('[data-ma-use-tags]')!.hidden = true;
+  field(state, 'duration').value = '';
+  setEditorBusy(state, true);
+  editorStatus(state, '正在读取音频标签…');
+  updateAssetPreview(state);
+  try {
+    let metadataFile = state.song.audioFile;
+    if (!metadataFile && !local) {
+      if (input.size > MAX_AUDIO_BYTES) throw new Error('音频过大，已保留图床链接，请手动填写歌曲信息。');
+      // 与播放器使用带 Origin 的缓存版本，避免在图床缓存中读到缺少 CORS 的响应。
+      const url = new URL(input.url, location.href);
+      url.searchParams.set('metadata', '1');
+      const response = await fetch(url, { signal: state.request.signal });
+      if (!response.ok) throw new Error('无法读取图床里的音频标签。');
+      metadataFile = new File([await response.blob()], name, { type: mime });
+      state.remoteFile = metadataFile;
+    }
+    if (!metadataFile) return;
+    const tags = await readMusicTags(metadataFile);
+    if (editor !== state) return;
+    state.tags = tags;
+    const fallback = fallbackTags(name);
+    applyTags(state, { ...tags, title: tags.title || fallback.title, artist: tags.artist || fallback.artist }, !state.original);
+    const embedded = Boolean(tags.cover || tags.lyrics || tags.title || tags.artist || tags.album);
+    state.dialog.querySelector<HTMLButtonElement>('[data-ma-use-tags]')!.hidden = !embedded;
+    const found = [tags.cover && '封面', tags.lyrics && '歌词'].filter(Boolean).join('、');
+    editorStatus(state, found ? `已读取内嵌${found}` : '已读取音频，可手动填写封面和歌词。');
+  } catch {
+    if (editor !== state) return;
+    applyTags(state, fallbackTags(name), false);
+    editorStatus(state, '未能读取内嵌信息，可手动填写。', true);
+  } finally {
+    if (editor === state) {
+      setEditorBusy(state, false);
+      updateAssetPreview(state);
+    }
+  }
+}
+
+async function pickAsset(state: Editor, kind: 'audio' | 'cover'): Promise<void> {
+  const result = await openMediaDialog({
+    mode: 'pick', folder: 'music', kind: kind === 'audio' ? 'audio' : 'image',
+    title: kind === 'audio' ? '选择音频' : '选择封面',
+  });
+  const file = result?.files[0];
+  if (!file || editor !== state) return;
+  if (kind === 'audio') {
+    await takeAudio(state, file);
+  } else {
+    state.song.cover = result.url;
+    state.song.coverFile = undefined;
+    updateAssetPreview(state);
+  }
+}
+
+async function submitEditor(state: Editor): Promise<void> {
+  const { song, original, playlist, dialog } = state;
+  if (state.busy) return;
+  if (!song.src && !song.audioFile) {
+    editorStatus(state, '请先选择一段音频。', true);
+    dialog.querySelector<HTMLButtonElement>('[data-ma-choose="audio"]')?.focus();
+    return;
+  }
+  for (const name of ['title', 'artist', 'album', 'lyrics'] as const) song[name] = field(state, name).value.trim();
+  if (!song.title) {
+    field(state, 'title').value = '';
+    field(state, 'title').reportValidity();
+    return;
+  }
+  song.duration = Math.max(0, Number(field(state, 'duration').value) || 0);
+  const source = song.audioFile || state.remoteFile;
+
+  if (source && dialog.querySelector<HTMLInputElement>('[data-ma-compress]')?.checked) {
+    setEditorBusy(state, true);
+    editorStatus(state, '准备压缩…');
+    try {
+      const { compressMusic } = await import('../utils/music-file');
+      const compressed = await compressMusic(source, { ...song, cover: song.coverFile }, (percent) => {
+        if (editor === state) editorStatus(state, `正在压缩 ${percent}%`);
+      }, state.request.signal);
+      if (editor !== state) return;
+      if (compressed.size > MAX_AUDIO_BYTES) throw new Error('压缩后的音频仍超过 90 MB。');
+      song.audioFile = compressed;
+      song.src = '';
+    } catch (error) {
+      if (editor === state) editorStatus(state, error instanceof Error ? error.message : '压缩失败，可以上传原文件。', true);
+      return;
+    } finally {
+      if (editor === state) setEditorBusy(state, false);
+    }
+  }
+
+  if (original && Object.entries(song).every(([key, value]) => original[key as keyof DraftSong] === value)) {
+    closeEditor();
+    return;
+  }
+  if (original) Object.assign(original, song);
+  else playlist.songs.push(song);
+  const id = song.id;
+  closeEditor();
+  markDirty();
+  render();
+  q<HTMLElement>(`[data-ma-tracks] [data-id="${CSS.escape(id)}"] .ma-track__title`)?.focus({ preventScroll: true });
+}
+
+function payload(): string {
+  return JSON.stringify({ playlists: playlists.map(({ songs, name, description, cover, id }) => ({
+    id,
+    name: name.trim() || '未命名歌单',
+    description: description.trim() || undefined,
+    cover: cover || undefined,
+    songs: songs.map((song) => ({
+      id: song.id, title: song.title.trim() || '未命名曲目', artist: song.artist.trim() || '未知艺术家',
+      album: song.album.trim() || undefined, src: song.src, cover: song.cover || undefined,
+      duration: song.duration > 0 ? Math.round(song.duration) : undefined, lyrics: song.lyrics.trim() || undefined,
+    })),
+  })) }, null, 2) + '\n';
+}
+
+async function checkRevision(): Promise<void> {
+  if ((await getFile(MUSIC_PATH))?.sha !== fileSha) {
+    throw new Error('仓库里的音乐库已更新，请核对后从仓库重新读取。');
+  }
 }
 
 async function save(): Promise<void> {
-  if (!getEditSession()) {
-    showToast('请先授权（页面顶部「用 GitHub 授权」）');
-    return;
-  }
-
-  const stamp = Date.now();
-  const changes: FileChange[] = [];
-
-  setStatus('准备提交…');
-
-  for (const playlist of playlists) {
-    // 歌单封面
-    if (playlist.coverFile) {
-      setStatus(`上传封面：${playlist.name || '未命名歌单'}`);
-      const uploaded = await uploadImage(playlist.coverFile, {
-        folder: 'music',
-        name: `playlist-${playlist.id}-${stamp}`,
-      });
-      playlist.cover = uploaded.url;
-      playlist.coverFile = undefined;
-    }
-
-    for (const song of playlist.songs) {
-      if (song.audioFile) {
-        setStatus(`上传中：${song.title || song.audioFile.name}`);
-        const uploaded = await uploadFile(song.audioFile, { folder: 'music' });
-        song.src = uploaded.url;
-        song.audioFile = undefined;
-      }
-
-      if (song.coverFile) {
-        const uploaded = await uploadImage(song.coverFile, {
-          folder: 'music',
-          name: `cover-${song.id}-${stamp}`,
-        });
-        song.cover = uploaded.url;
-        song.coverFile = undefined;
-      }
-
-      if (!song.src) {
-        song.title = song.title || '待补充';
-      }
-    }
-  }
-
-  const payload = buildPayload();
-
-  changes.push({
-    path: MUSIC_PATH,
-    text: `${JSON.stringify(payload.data, null, 2)}\n`,
-  });
-
-  setStatus('提交中…');
-  try {
-    await commitFiles(changes, 'music: 更新音乐库（音频 / 封面 / 歌词）');
-    dirty = false;
-    loaded = true;
-    setStatus('已提交，等自动部署完成后生效');
-    const notes: string[] = [];
-    if (payload.dropped > 0) notes.push(`已跳过 ${payload.dropped} 首还没选音频的歌`);
-    if (payload.missingAudio > 0 && payload.dropped === 0) notes.push('提示：有歌还没选音频，已跳过');
-    showToast(
-      notes.length ? `音乐库已提交（${notes.join('；')}），约 1 分钟后生效` : '音乐库已提交，约 1 分钟后生效',
-    );
-    render();
-  } catch (error) {
-    setStatus('');
-    showToast(error instanceof Error ? error.message : '提交失败');
-  }
-}
-
-/* ---------------- 一次性搬家：仓库 → 图床 ---------------- */
-
-/** 仓库里的音频 / 封面 → 图床 key：/music/audio/a.m4a → music/a.m4a */
-function importKeyFor(repoPath: string): string {
-  const name = repoPath.split('/').pop() ?? repoPath;
-  // 图床的 key 规则比文件系统严：去掉会跟 URL 打架的字符
-  const safe = name.replace(/[?#%&\\]+/g, '-').replace(/\s+/g, '-').slice(0, 120) || 'file';
-  return `music/${safe}`;
-}
-
-interface MigrateJob {
-  /** 站点上的在线地址（仓库路径） */
-  path: string;
-  /** 搬完以后写回去的公网地址 */
-  apply: (url: string) => void;
-  /** 仓库里对应的文件，提交时删掉 */
-  repoFile: string;
-}
-
-function collectMigrateJobs(): MigrateJob[] {
-  const jobs: MigrateJob[] = [];
-  for (const playlist of playlists) {
-    if (playlist.cover && playlist.cover.startsWith('/')) {
-      const path = playlist.cover;
-      jobs.push({
-        path,
-        repoFile: `public${path}`,
-        apply: (url) => {
-          playlist.cover = url;
-        },
-      });
-    }
-    for (const song of playlist.songs) {
-      if (song.src && song.src.startsWith('/')) {
-        const path = song.src;
-        jobs.push({
-          path,
-          repoFile: `public${path}`,
-          apply: (url) => {
-            song.src = url;
-          },
-        });
-      }
-      if (song.cover && song.cover.startsWith('/')) {
-        const path = song.cover;
-        jobs.push({
-          path,
-          repoFile: `public${path}`,
-          apply: (url) => {
-            song.cover = url;
-          },
-        });
-      }
-    }
-  }
-  return jobs;
-}
-
-/**
- * 把仓库里的音频和封面搬进图床（R2）。
- * 关键点：搬运是 Worker 自己去站点上取再写进桶，**不经过你的上行带宽**
- * （从国内往 Cloudflare 传只有 20–30KB/s，243MB 让浏览器传要几小时）。
- * 全部搬完后一次 commit：music.json 换成新地址，同时删掉仓库里的旧文件。
- */
-async function migrateToHost(): Promise<void> {
-  if (!getEditSession()) {
-    showToast('请先授权（页面顶部「用 GitHub 授权」）');
-    return;
-  }
-  if (busy) return;
-
-  const jobs = collectMigrateJobs();
-  if (!jobs.length) {
-    showToast('没有需要搬的文件，音乐已经全在图床上了');
-    return;
-  }
-
-  const ok = window.confirm(
-    `把 ${jobs.length} 个文件搬到图床？\n\n` +
-      `· 仓库里对应的 ${jobs.length} 个文件会被删掉（约 246MB）\n` +
-      `· config/music.json 换成 https://picture.melodyxz.top/… 的地址\n` +
-      `· 搬运在服务器之间进行，不占用你的上传带宽\n` +
-      `· 提交后约 1 分钟生效\n\n` +
-      `继续吗？`,
-  );
-  if (!ok) return;
-
+  if (!dirty || busy || loading || !getEditSession()) return;
   busy = true;
-  const failed: string[] = [];
-  let done = 0;
-  let bytes = 0;
-
+  setStatus('正在检查音乐库…', 'busy');
   try {
-    for (const job of jobs) {
-      done += 1;
-      setStatus(`搬运 ${done}/${jobs.length}：${job.path.split('/').pop()}`);
-      try {
-        const source = new URL(job.path, window.location.origin).href;
-        const result = await importMedia(source, importKeyFor(job.path));
-        job.apply(result.url);
-        bytes += result.size || 0;
-      } catch (error) {
-        failed.push(`${job.path.split('/').pop()}：${error instanceof Error ? error.message : '失败'}`);
+    await checkRevision();
+    for (const playlist of playlists) {
+      if (playlist.coverFile) {
+        setStatus(`正在上传 ${playlist.name} 的封面…`, 'busy');
+        playlist.cover = (await uploadImage(playlist.coverFile, { folder: 'music' })).url;
+        playlist.coverFile = undefined;
+      }
+      for (const song of playlist.songs) {
+        if (song.audioFile) {
+          const name = song.title;
+          setStatus(`正在上传《${name}》…`, 'busy');
+          song.src = (await uploadFile(song.audioFile, {
+            folder: 'music',
+            onProgress: ({ percent }) => setStatus(`上传《${name}》${percent ?? 0}%`, 'busy'),
+          })).url;
+          song.audioFile = undefined;
+        }
+        if (song.coverFile) {
+          setStatus(`正在上传《${song.title}》的封面…`, 'busy');
+          song.cover = (await uploadImage(song.coverFile, { folder: 'music' })).url;
+          song.coverFile = undefined;
+        }
       }
     }
-
-    if (failed.length) {
-      setStatus('');
-      showToast(
-        `有 ${failed.length} 个没搬成功，仓库保持不动（点「重新读取」再来一次）：${failed[0]}`,
-      );
-      // 失败就什么都不提交，避免出现"仓库删了、图床没搬上"的半截状态
-      return;
-    }
-
-    const payload = buildPayload();
-    const changes: FileChange[] = [
-      { path: MUSIC_PATH, text: `${JSON.stringify(payload.data, null, 2)}\n` },
-      ...jobs.map((job) => ({ path: job.repoFile, remove: true })),
-    ];
-
-    setStatus('提交中…');
-    await commitFiles(changes, 'music: 音频与封面搬进图床（R2），仓库减重 246MB');
+    setStatus('正在提交…', 'busy');
+    const response = await putFile(MUSIC_PATH, payload(), 'music: 更新音乐库', fileSha);
+    fileSha = response.sha;
     dirty = false;
-    loaded = true;
-    setStatus('已提交，等自动部署完成后生效');
-    showToast(
-      `搬完 ${jobs.length} 个文件（${(bytes / 1024 / 1024).toFixed(1)}MB），仓库该瘦身了，约 1 分钟后生效`,
-    );
-    render();
+    setStatus('已提交，等待部署', 'saved');
+    showToast('音乐库已提交');
   } catch (error) {
-    setStatus('');
-    showToast(error instanceof Error ? error.message : '搬运失败');
+    setStatus('提交失败，可重试', 'error');
+    showToast(error instanceof Error ? error.message : '音乐库提交失败');
   } finally {
     busy = false;
+    render();
   }
 }
 
-function bindDelegates(): void {  if (boundDelegates) return;
-  boundDelegates = true;
+async function migrateToHost(): Promise<void> {
+  if (busy || loading || !getEditSession()) return;
+  if (dirty) { showToast('请先提交当前更改，再迁移旧文件'); return; }
+  const jobs: Array<{ path: string; apply: (url: string) => void }> = [];
+  for (const playlist of playlists) {
+    if (playlist.cover.startsWith('/')) jobs.push({ path: playlist.cover, apply: (url) => { playlist.cover = url; } });
+    for (const song of playlist.songs) {
+      if (song.cover.startsWith('/')) jobs.push({ path: song.cover, apply: (url) => { song.cover = url; } });
+      if (song.src.startsWith('/')) jobs.push({ path: song.src, apply: (url) => { song.src = url; } });
+    }
+  }
+  if (!jobs.length || !window.confirm(`把 ${jobs.length} 个旧文件搬到图床并从仓库移除？`)) return;
 
-  document.addEventListener(
-    'click',
-    (event) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      if (!document.querySelector('[data-music-admin]')) return;
+  busy = true;
+  const section = q('[data-music-admin]');
+  if (section) section.inert = true;
+  const moved = new Map<string, string>();
+  try {
+    await checkRevision();
+    for (const { path } of jobs) {
+      if (moved.has(path)) continue;
+      setStatus(`正在搬运 ${moved.size + 1}/${jobs.length}…`, 'busy');
+      const key = 'music/' + fileName(path).replace(/[?#%&\\\s]+/g, '-').slice(-116);
+      const { url } = await importMedia(new URL(path, location.origin).href, key);
+      moved.set(path, url);
+    }
+    await checkRevision();
+    for (const job of jobs) job.apply(moved.get(job.path)!);
+    try {
+      await commitFiles([
+        { path: MUSIC_PATH, text: payload() },
+        ...[...moved.keys()].map((path) => ({ path: 'public' + path, remove: true })),
+      ], 'music: 迁移旧文件到图床');
+    } catch (error) {
+      for (const job of jobs) job.apply(job.path);
+      throw error;
+    }
+  } catch (error) {
+    setStatus('迁移失败', 'error');
+    showToast(error instanceof Error ? error.message : '迁移失败');
+    return;
+  } finally {
+    busy = false;
+    if (section) section.inert = false;
+    render();
+  }
+  await load();
+  showToast('已将旧文件迁移到图床');
+}
 
-      if (target.closest('[data-ma-add-playlist]')) {
-        playlists.push({
-          id: uid('list'),
-          name: `歌单 ${playlists.length + 1}`,
-          description: '',
-          cover: '',
-          songs: [],
-        });
-        markDirty();
-        render();
-        return;
-      }
-
-      if (target.closest('[data-ma-save]')) {
-        void save();
-        return;
-      }
-
-      if (target.closest('[data-ma-migrate]')) {
-        void migrateToHost();
-        return;
-      }
-
-      if (target.closest('[data-ma-reload]')) {
-        if (dirty && !window.confirm('有未提交的改动，确定重新读取吗？')) return;
-        loaded = false;
-        openLyrics.clear();
-        void load();
-        return;
-      }
-
-      const addSong = target.closest<HTMLElement>('[data-ma-add-song]');
-      if (addSong) {
-        const playlist = playlists[Number(addSong.dataset.pi)];
-        if (!playlist) return;
-        playlist.songs.push({
-          id: uid('song'),
-          title: '',
-          artist: '',
-          album: '',
-          src: '',
-          cover: '',
-          duration: 0,
-          lyrics: '',
-        });
-        markDirty();
-        render();
-        return;
-      }
-
-      const removePlaylist = target.closest<HTMLElement>('[data-ma-remove-playlist]');
-      if (removePlaylist) {
-        const pi = Number(removePlaylist.dataset.pi);
-        const playlist = playlists[pi];
-        if (!playlist) return;
-        if (!window.confirm(`删除歌单「${playlist.name || '未命名'}」及其全部歌曲？`)) return;
-        playlists.splice(pi, 1);
-        markDirty();
-        render();
-        return;
-      }
-
-      const removeSong = target.closest<HTMLElement>('[data-ma-remove-song]');
-      if (removeSong) {
-        const pi = Number(removeSong.dataset.pi);
-        const si = Number(removeSong.dataset.si);
-        playlists[pi]?.songs.splice(si, 1);
-        markDirty();
-        render();
-        return;
-      }
-
-      const upload = target.closest<HTMLElement>('[data-ma-upload]');
-      if (upload) {
-        const kind = upload.dataset.maUpload;
-        const pi = upload.dataset.pi ?? '0';
-        const si = upload.dataset.si ?? '0';
-        const selector =
-          kind === 'playlist-cover'
-            ? `[data-ma-file="playlist-cover"][data-pi="${pi}"]`
-            : `[data-ma-file="${kind}"][data-pi="${pi}"][data-si="${si}"]`;
-        const input = document.querySelector<HTMLInputElement>(selector);
-        input?.click();
-      }
-    },
-    true,
-  );
-
-  document.addEventListener('change', (event) => {
+function bindRoot(section: HTMLElement): void {
+  section.addEventListener('click', (event) => {
     const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
-    if (!target.dataset.maFile) return;
-    void handleFile(target);
+    if (!(target instanceof Element) || busy || loading) return;
+    const playlist = selectedPlaylist();
+    if (target.closest('[data-ma-add-playlist]')) {
+      if (!loaded) { showToast('请先读取音乐库'); return; }
+      const next: DraftPlaylist = { id: uid('list'), name: `歌单 ${playlists.length + 1}`, description: '', cover: '', songs: [] };
+      playlists.push(next);
+      activePlaylistId = next.id;
+      markDirty();
+      render();
+      q<HTMLButtonElement>('[data-ma-playlist-settings]')?.click();
+      return;
+    }
+    if (target.closest('[data-ma-migrate]')) { void migrateToHost(); return; }
+    if (!playlist) return;
+    if (target.closest('[data-ma-add-song]')) openEditor(playlist);
+    if (target.closest('[data-ma-playlist-settings]')) {
+      const settings = q('[data-ma-list-settings]');
+      if (settings) {
+        settings.hidden = !settings.hidden;
+        if (!settings.hidden) settings.querySelector('input')?.focus();
+      }
+    }
+    if (target.closest('[data-ma-playlist-cover]')) q<HTMLInputElement>('[data-ma-playlist-file]')?.click();
+    if (target.closest('[data-ma-remove-playlist]') && window.confirm(`删除「${playlist.name}」及歌单里的歌曲？`)) {
+      playlists = playlists.filter((list) => list !== playlist);
+      markDirty();
+      render();
+    }
+    if (target.closest('[data-ma-edit]')) {
+      const id = target.closest<HTMLElement>('[data-id]')?.dataset.id;
+      const song = playlist.songs.find((song) => song.id === id);
+      if (song) openEditor(playlist, song);
+    }
   });
 
-  document.addEventListener('input', (event) => {
-    const target = event.target as HTMLElement | null;
-    if (!target || !target.dataset?.maField) return;
-    if (!document.querySelector('[data-music-admin]')) return;
-
-    const pi = Number(target.dataset.pi);
-    const si = Number(target.dataset.si);
-    const field = target.dataset.maField;
-    const value = (target as HTMLInputElement | HTMLTextAreaElement).value;
-
-    if (field === 'name' || field === 'description') {
-      const playlist = playlists[pi];
-      if (!playlist) return;
-      if (field === 'name') playlist.name = value;
-      else playlist.description = value;
-    } else {
-      const song = songAt(pi, si);
-      if (!song) return;
-      if (field === 'title') song.title = value;
-      else if (field === 'artist') song.artist = value;
-      else if (field === 'album') song.album = value;
-      else if (field === 'lyrics') {
-        song.lyrics = value;
-        if (value.trim()) openLyrics.add(`${pi}:${si}`);
-      }
+  section.addEventListener('input', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.maPlaylistField) return;
+    const playlist = selectedPlaylist();
+    if (!playlist) return;
+    if (input.dataset.maPlaylistField === 'description') playlist.description = input.value;
+    else {
+      playlist.name = input.value;
+      const heading = q('.ma-listhead h2');
+      const option = q<HTMLSelectElement>('[data-ma-playlist]')?.selectedOptions[0];
+      if (heading) heading.textContent = playlist.name || '未命名歌单';
+      if (option) option.text = playlist.name || '未命名歌单';
     }
     markDirty();
   });
 
-  // 记住哪些歌词块是展开的，重绘后还原
-  document.addEventListener(
-    'toggle',
-    (event) => {
-      const details = event.target;
-      if (!(details instanceof HTMLDetailsElement)) return;
-      if (!details.hasAttribute('data-ma-details')) return;
-      const key = `${details.dataset.pi}:${details.dataset.si}`;
-      if (details.open) openLyrics.add(key);
-      else openLyrics.delete(key);
-    },
-    true,
-  );
+  section.addEventListener('change', (event) => {
+    const input = event.target;
+    if (input instanceof HTMLSelectElement && input.hasAttribute('data-ma-playlist')) {
+      activePlaylistId = input.value;
+      render();
+    }
+    if (input instanceof HTMLInputElement && input.hasAttribute('data-ma-playlist-file')) {
+      const playlist = selectedPlaylist();
+      const cover = input.files?.[0];
+      if (playlist && cover?.type.startsWith('image/')) {
+        playlist.coverFile = cover;
+        markDirty();
+        render();
+      }
+    }
+  });
 
-  onEditAuthChange(() => {
-    if (document.querySelector('[data-music-admin]')) void load();
+  section.addEventListener('keydown', (event) => {
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key) || !(event.target instanceof HTMLElement)) return;
+    const handle = event.target.closest<HTMLButtonElement>('[data-ma-grip]');
+    const row = handle?.closest<HTMLElement>('[data-id]');
+    const list = row?.parentElement;
+    const playlist = selectedPlaylist();
+    if (!handle || !row || !list || !playlist || busy) return;
+    event.preventDefault();
+    const start = playlist.songs.findIndex(({ id }) => id === row.dataset.id);
+    const end = start + (event.key === 'ArrowUp' ? -1 : 1);
+    if (start < 0 || end < 0 || end >= playlist.songs.length) return;
+    const other = list.children[end];
+    const song = playlist.songs[start]!;
+    playlist.songs.splice(start, 1);
+    playlist.songs.splice(end, 0, song);
+    if (end < start) other?.before(row);
+    else other?.after(row);
+    handle.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+    dirty = true;
+    setStatus(`已将《${song.title}》移到第 ${end + 1} 首，待提交`, 'dirty');
   });
 }
 
-/* ---------------- 入口 ---------------- */
-
-function init(): void {
-  const root = document.querySelector<HTMLElement>('[data-music-admin]');
-  if (!root) return;
-
-  bindDelegates();
-
-  if (getEditSession() && !loaded && !loading) void load();
-
-  // 从音乐页的「管理音乐库」跳过来时直接展开这个板块
-  if (window.location.hash === '#music') {
-    document.querySelector<HTMLElement>('[data-config-tab="music"]')?.click();
-  }
+function bindEditor(dialog: HTMLDialogElement): void {
+  const audio = dialog.querySelector<HTMLAudioElement>('[data-ma-preview-audio]');
+  audio?.addEventListener('loadedmetadata', () => {
+    if (!editor || editor.dialog !== dialog || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    const duration = field(editor, 'duration');
+    if (!duration.value) duration.value = String(Math.round(audio.duration));
+  });
+  dialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeEditor();
+  });
+  dialog.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (editor) void submitEditor(editor);
+  });
+  dialog.addEventListener('click', (event) => {
+    const target = event.target;
+    const state = editor;
+    if (!(target instanceof Element) || !state) return;
+    if (target.closest('[data-ma-cancel]')) { closeEditor(); return; }
+    if (state.busy) return;
+    const choose = target.closest<HTMLElement>('[data-ma-choose]')?.dataset.maChoose;
+    if (choose) dialog.querySelector<HTMLInputElement>(`[data-ma-editor-file="${choose}"]`)?.click();
+    const picker = target.closest<HTMLElement>('[data-ma-picker]')?.dataset.maPicker;
+    if (picker === 'audio' || picker === 'cover') void pickAsset(state, picker);
+    if (target.closest('[data-ma-clear-cover]')) {
+      state.song.cover = '';
+      state.song.coverFile = undefined;
+      updateAssetPreview(state);
+    }
+    if (target.closest('[data-ma-use-tags]') && state.tags) {
+      applyTags(state, state.tags, true);
+      updateAssetPreview(state);
+      editorStatus(state, '已应用音频内嵌信息');
+    }
+    if (target.closest('[data-ma-remove-song]') && state.original && window.confirm('确定将这首歌移出歌单？')) {
+      state.playlist.songs = state.playlist.songs.filter((song) => song !== state.original);
+      closeEditor();
+      markDirty();
+      render();
+      q<HTMLElement>('[data-ma-add-song]')?.focus();
+    }
+  });
+  dialog.addEventListener('change', async (event) => {
+    const input = event.target;
+    const state = editor;
+    if (!(input instanceof HTMLInputElement) || !state || !input.dataset.maEditorFile) return;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (input.dataset.maEditorFile === 'audio') await takeAudio(state, file);
+    if (input.dataset.maEditorFile === 'cover') {
+      if (!file.type.startsWith('image/')) { editorStatus(state, '请选择图片作为封面。', true); return; }
+      state.song.coverFile = file;
+      state.song.cover = '';
+      updateAssetPreview(state);
+    }
+    if (input.dataset.maEditorFile === 'lrc') {
+      try {
+        const lyrics = await file.text();
+        if (editor === state) field(state, 'lyrics').value = lyrics;
+      } catch {
+        if (editor === state) editorStatus(state, '歌词文件读取失败。', true);
+      }
+    }
+  });
 }
 
-onPageLoad(init);
-
-/** 顶栏那颗保存按钮切到这一栏时，交给这里 */
-registerPanelWriter('music', {
-  label: '音乐库',
-  save,
-  isDirty: () => dirty,
+onPageLoad(() => {
+  const section = q('[data-music-admin]');
+  const dialog = q<HTMLDialogElement>('[data-ma-editor]');
+  if (!section || !dialog || section.dataset.bound) return;
+  section.dataset.bound = '1';
+  bindRoot(section);
+  bindEditor(dialog);
+  if (loaded) render();
+  else if (getEditSession()) void load();
 });
+
+onEditAuthChange(() => {
+  if (q('[data-music-admin]') && getEditSession() && !dirty) void load();
+});
+
+onBeforeSwap(() => {
+  closeEditor();
+  cleanRows();
+});
+
+registerPanelWriter('music', { save, reload: load, isDirty: () => dirty });

@@ -33,6 +33,7 @@ import { Icon } from 'astro-icon/components';
 import { SITE_CONFIG } from '../../site.config';
 import { THEME_LIST } from '../../utils/theme';
 import { DEFAULT_SETTINGS, RATIO_KEYS, SETTING_RANGE } from '../../utils/gallery-shared';
+import '../../styles/config-workspace.css';
 
 const CONFIG_PATH = 'config/site.json';
 const { site, user, pages } = SITE_CONFIG;
@@ -92,7 +93,7 @@ const fitOptions = [
 ];
 ---
 
-<BaseLayout title="站点配置" description="站长专用" noindex indexable={false} sidebar={false}>
+<BaseLayout title="站点配置" description="站长专用" noindex indexable={false} sidebar={false} banner={false}>
   <div data-config-root data-config-path={CONFIG_PATH}>
     <!-- 未授权 -->
     <div class="cfg-gate" data-config-gate>
@@ -112,6 +113,7 @@ const fitOptions = [
       <div class="cfg-shell">
         <!-- ==================== 左侧分类栏 ==================== -->
         <aside class="cfg-side" aria-label="配置分类">
+          <p class="cfg-side__heading">站点配置</p>
           {
             NAV_GROUPS.map((group) => (
               <div class="cfg-side__group">
@@ -122,8 +124,7 @@ const fitOptions = [
                     class:list={['cfg-side__item', item.id === 'site' && 'is-active']}
                     data-config-tab={item.id}
                     data-panel-file={item.file}
-                    role="tab"
-                    aria-selected={item.id === 'site' ? 'true' : 'false'}
+                    aria-current={item.id === 'site' ? 'true' : undefined}
                   >
                     <Icon name={item.icon} />
                     <span>{item.label}</span>
@@ -154,22 +155,41 @@ const fitOptions = [
 
         <!-- ==================== 右侧内容 ==================== -->
         <div class="cfg-main">
+          <div class="cfg-mobile">
+            <label>
+              <span>站点配置</span>
+              <select class="input-pill" data-config-mobile aria-label="配置分类">
+                {NAV_GROUPS.map((group) => <optgroup label={group.title}>
+                  {group.items.map((item) => <option value={item.id}>{item.label}</option>)}
+                </optgroup>)}
+              </select>
+            </label>
+            <details class="cfg-mobile__menu">
+              <summary class="btn-pill" aria-label="更多设置操作">
+                <Icon name="material-symbols:more-horiz" class="h-5 w-5" />
+              </summary>
+              <div class="cfg-mobile__menu-links">
+                <a href="/media/">图床管理</a>
+                <a href="/">回首页</a>
+                <button type="button" data-edit-logout>退出授权</button>
+              </div>
+            </details>
+          </div>
           <!-- 顶部保存栏（吸顶） -->
           <div class="cfg-topbar">
             <div class="cfg-topbar__head">
-              <h2 class="cfg-topbar__title" data-config-panel-title>站点信息</h2>
-              <p class="cfg-topbar__file" data-config-panel-file>config/site.json</p>
+              <h1 class="cfg-topbar__title" data-config-panel-title>站点信息</h1>
             </div>
 
             <div class="cfg-topbar__actions">
-              <span class="cfg-status" data-config-status></span>
+              <span class="cfg-status" data-config-status role="status"></span>
               <button type="button" class="btn-pill" data-config-reload>
                 <Icon name="material-symbols:refresh-rounded" class="h-4 w-4" />
-                <span>重新读取</span>
+                <span>从仓库读取</span>
               </button>
               <button type="button" class="btn-pill btn-pill--active" data-config-save>
                 <Icon name="material-symbols:save-outline" class="h-4 w-4" />
-                <span>保存并提交</span>
+                <span>提交更改</span>
               </button>
             </div>
           </div>
@@ -424,15 +444,6 @@ const fitOptions = [
                     <Icon name="material-symbols:perm-media-outline" class="h-4 w-4" />
                     <span>从图床选</span>
                   </button>
-                  <button type="button" class="btn-pill btn-pill--active" data-galg-save>
-                    <Icon name="material-symbols:save-outline" class="h-4 w-4" />
-                    <span>保存并提交</span>
-                  </button>
-                  <button type="button" class="btn-pill" data-galg-reload>
-                    <Icon name="material-symbols:refresh-rounded" class="h-4 w-4" />
-                    <span>重新读取</span>
-                  </button>
-                  <span class="cfg-toolbar__status galg-status" data-galg-status></span>
                   {/* 选本地图片：多选，压成 WebP 后直传图床 gallery/ */}
                   <input type="file" accept="image/*" multiple hidden data-galg-file />
                 </div>
@@ -613,45 +624,72 @@ const fitOptions = [
             <!-- ============ ⑥ 音乐库（config/music.json） ============ -->
             <div class="cfg-panel" data-config-panel="music" hidden>
               <div class="cfg-group" data-music-admin>
-                <div class="cfg-toolbar">
+                <div class="cfg-toolbar ma-toolbar">
+                  <label class="ma-switch" hidden>
+                    <span>歌单</span>
+                    <select class="input-pill" data-ma-playlist aria-label="当前歌单"></select>
+                  </label>
                   <button type="button" class="btn-pill" data-ma-add-playlist>
                     <Icon name="material-symbols:playlist-add-rounded" class="h-4 w-4" />
-                    <span>新建歌单</span>
+                    新建歌单
                   </button>
-                  <button type="button" class="btn-pill btn-pill--active" data-ma-save>
-                    <Icon name="material-symbols:save-outline" class="h-4 w-4" />
-                    <span>保存并提交</span>
-                  </button>
-                  <button type="button" class="btn-pill" data-ma-reload>
-                    <Icon name="material-symbols:refresh-rounded" class="h-4 w-4" />
-                    <span>重新读取</span>
-                  </button>
-                  <button type="button" class="btn-pill" data-ma-migrate>
-                    <Icon name="material-symbols:move-to-inbox-outline" class="h-4 w-4" />
-                    <span>搬进图床</span>
-                  </button>
-                  <span class="cfg-toolbar__status ma-status" data-ma-status></span>
+                  <button type="button" class="btn-pill" data-ma-migrate hidden>搬到图床</button>
                 </div>
-
-                <details class="cfg-notes">
-                  <summary class="cfg-notes__summary">使用说明</summary>
-                  <div class="cfg-notes__body">
-                    <p>
-                      音频和封面都存在图床（<code>picture.melodyxz.top</code> 的 <code>music/</code> 分类），
-                      仓库里只留 <code>config/music.json</code>。歌词支持带时间轴的 <code>.lrc</code>，
-                      贴文本或上传文件都行；纯文本也能用，只是不跟唱、只滚动。
-                    </p>
-                    <p>
-                      「搬进图床」只对还留在仓库里的老文件有用：点一次会把它们全部搬到图床
-                      （服务器之间搬，不占上行带宽），并删除仓库里的原件。搬过一次之后就没有东西可搬了。
-                    </p>
-                    <p>一次「保存并提交」= 一次 commit，部署完成后音乐页和左下角碟片会自动出现。</p>
-                  </div>
-                </details>
-
-                <div class="flex flex-col" data-ma-playlists>
-                  <div class="ma-empty">读取中…</div>
-                </div>
+                <div data-ma-playlists><p class="ma-empty">正在读取音乐库…</p></div>
+                <dialog class="ma-editor" data-ma-editor aria-labelledby="ma-editor-title">
+                  <form data-ma-editor-form>
+                    <header class="ma-editor__header">
+                      <h2 id="ma-editor-title" data-ma-editor-title>添加歌曲</h2>
+                      <button type="button" class="config-icon-btn" data-ma-cancel aria-label="关闭">
+                        <Icon name="material-symbols:close-rounded" class="h-5 w-5" />
+                      </button>
+                    </header>
+                    <div class="ma-editor__body">
+                      <div class="ma-editor__cover">
+                        <div class="ma-art ma-art--large" data-ma-preview-cover>
+                          <Icon name="material-symbols:music-note-rounded" class="h-8 w-8" />
+                        </div>
+                        <div class="ma-source">
+                          <p>音频</p>
+                          <div class="ma-editor__actions">
+                            <button type="button" class="btn-pill" data-ma-choose="audio">选择本地音频</button>
+                            <button type="button" class="btn-pill" data-ma-picker="audio">从图床选</button>
+                          </div>
+                          <span class="ma-filename" data-ma-audio-name>还未选择音频</span>
+                          <audio controls preload="metadata" data-ma-preview-audio hidden></audio>
+                          <label class="ma-check"><input type="checkbox" data-ma-compress /> 压缩为 M4A（最高 256 kbps）</label>
+                        </div>
+                      </div>
+                      <div class="ma-editor__actions ma-cover-actions">
+                        <button type="button" class="btn-pill" data-ma-choose="cover">上传封面</button>
+                        <button type="button" class="btn-pill" data-ma-picker="cover">从图床选封面</button>
+                        <button type="button" class="btn-pill" data-ma-clear-cover>清除封面</button>
+                      </div>
+                      <div class="ma-editor__fields">
+                        <label>歌名 <input class="input-pill" name="title" required /></label>
+                        <label>歌手 <input class="input-pill" name="artist" /></label>
+                        <label>专辑 <input class="input-pill" name="album" /></label>
+                        <label>时长（秒） <input class="input-pill" name="duration" type="number" min="0" step="1" /></label>
+                      </div>
+                      <label class="ma-lyrics-label">歌词
+                        <textarea class="input-pill" name="lyrics" rows="5" spellcheck="false"
+                          placeholder="[00:12.34] 歌词"></textarea>
+                      </label>
+                      <div class="ma-editor__actions">
+                        <button type="button" class="btn-pill" data-ma-choose="lrc">导入 .lrc</button>
+                        <button type="button" class="btn-pill" data-ma-use-tags hidden>应用内嵌信息</button>
+                      </div>
+                      <input type="file" accept="audio/*,.flac,.m4a,.mp3,.ogg,.opus,.wav,.aac,.aiff,.alac,.wma,.ape" data-ma-editor-file="audio" hidden />
+                      <input type="file" accept="image/*" data-ma-editor-file="cover" hidden />
+                      <input type="file" accept=".lrc,.txt,text/plain" data-ma-editor-file="lrc" hidden />
+                    </div>
+                    <footer class="ma-editor__footer">
+                      <span role="status" data-ma-editor-status></span>
+                      <button type="button" class="btn-pill" data-ma-cancel>取消</button>
+                      <button type="submit" class="btn-pill btn-pill--active" data-ma-apply>添加歌曲</button>
+                    </footer>
+                  </form>
+                </dialog>
               </div>
             </div>
 
@@ -662,32 +700,9 @@ const fitOptions = [
                     <Icon name="material-symbols:create-new-folder-outline" class="h-4 w-4" />
                     <span>新增分组</span>
                   </button>
-                  <button type="button" class="btn-pill btn-pill--active" data-nav-save>
-                    <Icon name="material-symbols:save-outline" class="h-4 w-4" />
-                    <span>保存并提交</span>
-                  </button>
-                  <button type="button" class="btn-pill" data-nav-reload>
-                    <Icon name="material-symbols:refresh-rounded" class="h-4 w-4" />
-                    <span>重新读取</span>
-                  </button>
-                  <span class="cfg-toolbar__status na-status" data-nav-status></span>
                 </div>
 
-                <details class="cfg-notes">
-                  <summary class="cfg-notes__summary">使用说明</summary>
-                  <div class="cfg-notes__body">
-                    <p>
-                      数据结构是「分组 → 站点」，每个站点有名称、网址、一句介绍和图标，都写在
-                      <code>config/navigation.json</code> 里。
-                    </p>
-                    <p>
-                      图标可以填站内路径（如 <code>/nav/itdog.ico</code>）或外链，也可以点「上传图标」
-                      传到 <code>public/nav/</code>；图片留空时会回落到「图标名」里的 Iconify 名
-                      （如 <code>ri:github-line</code>）。
-                    </p>
-                    <p>一次「保存并提交」= 一次 commit，约 1 分钟后导航页生效。</p>
-                  </div>
-                </details>
+                <p class="na-caption">按分组管理导航页的链接。展开站点即可修改网址、介绍或图标。</p>
 
                 <div class="flex flex-col gap-4" data-nav-groups>
                   <p class="na-empty">读取中…</p>
