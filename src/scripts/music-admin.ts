@@ -180,7 +180,7 @@ function songRow(song: DraftSong): string {
   const title = escapeHtml(song.title || '未命名曲目');
   const subtitle = [song.artist, song.album].filter(Boolean).map(escapeHtml).join(' · ');
   return `<li class="ma-track" data-id="${escapeHtml(song.id)}">
-    <button type="button" class="ma-grip config-icon-btn" data-ma-grip aria-label="调整《${title}》的顺序" aria-keyshortcuts="ArrowUp ArrowDown" title="按住拖动，或用上、下方向键">${grip}</button>
+    <button type="button" class="ma-grip config-icon-btn" data-ma-grip aria-label="调整《${title}》的顺序" aria-keyshortcuts="ArrowUp ArrowDown" title="拖动排序，或用上、下方向键">${grip}</button>
     ${art(song.cover, song.coverFile)}
     <button type="button" class="ma-track__title" data-ma-edit>
       <strong>${title}</strong>${subtitle ? `<span>${subtitle}</span>` : ''}
@@ -227,14 +227,14 @@ function render(): void {
     </div>
   </div>
   ${playlist.songs.length ? `
-    <p class="ma-sort-hint">按住左侧手柄拖动排序，或聚焦手柄后按 ↑ / ↓。</p>
+    <p class="ma-sort-hint">拖动左侧手柄排序，或聚焦手柄后按 ↑ / ↓。</p>
     <ol class="ma-tracks" data-ma-tracks>${playlist.songs.map(songRow).join('')}</ol>
   ` : '<p class="ma-empty">歌单是空的。选一首歌开始吧。</p>'}`;
   const list = box.querySelector<HTMLElement>('[data-ma-tracks]');
   if (!list) return;
   sortable = Sortable.create(list, {
     handle: '[data-ma-grip]', forceFallback: true, fallbackOnBody: true,
-    delay: 180, delayOnTouchOnly: false, touchStartThreshold: 5, fallbackTolerance: 4,
+    delay: 180, delayOnTouchOnly: true, touchStartThreshold: 5, fallbackTolerance: 2,
     animation: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 190,
     easing: 'cubic-bezier(.2,.7,.25,1)', ghostClass: 'ma-track--ghost',
     fallbackClass: 'ma-track--dragging', scrollSensitivity: 145, scrollSpeed: 16,
