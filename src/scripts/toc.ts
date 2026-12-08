@@ -33,6 +33,7 @@
  *    纸飞机继续沿着路径缓动，折叠的分支从布局和键盘导航里一起移除。
  */
 import { onPageLoad, onBeforeSwap } from './pageload';
+import { TocBranchMotion, type TocMotionFrame, type TocMotionRow } from './toc-motion';
 
 /** 判定线：视口顶部往下多少像素算「读到这里」 */
 const OFFSET = 140;
@@ -276,6 +277,9 @@ class TocTree {
   private expandBtn: HTMLButtonElement | null;
 
   private nodes: NodeGeo[] = [];
+  private motionRows: TocMotionRow[] = [];
+  private branchMotion: TocBranchMotion | null = null;
+  private beforeBranchChange: TocMotionFrame | null = null;
   private anchors: NodeGeo[] = [];
   private drawnAnchors: NodeGeo[] = [];
   private segments: RailSegment[] = [];
@@ -378,6 +382,7 @@ class TocTree {
     }
 
     this.collect();
+    if (this.viewport) this.branchMotion = new TocBranchMotion(this.tree, this.viewport, this.rail);
     this.bind();
   }
 
@@ -426,6 +431,14 @@ class TocTree {
     }
 
     this.nodes = nodes;
+    const seriesRows = Array.from(this.tree.querySelectorAll<HTMLElement>('.toc-series-link'), (link) => ({
+      item: link.parentElement ?? link,
+      link,
+      caret: null,
+      y: Number.NaN,
+      drawn: true,
+    }));
+    this.motionRows = [...nodes, ...seriesRows];
   }
 
   private bind(): void {
@@ -678,6 +691,7 @@ class TocTree {
   }
 
   destroy(): void {
+    this.branchMotion?.clear();
     this.observer?.disconnect();
     this.observer = null;
     this.navObserver?.disconnect();
@@ -1016,13 +1030,14 @@ class TocTree {
     }
   }
 
-  update(): void {
+  update(animateBranches = true): void {
     if (this.float && this.syncFloat() && !this.floatOpen) this.syncPillProgress();
 
     if (!this.isVisible()) {
       if (this.raf) cancelAnimationFrame(this.raf);
       this.raf = 0;
       if (this.started) {
+        this.branchMotion?.clear();
         this.started = false;
         this.geoDirty = true;
         this.stateRevision = -1;
@@ -1033,9 +1048,15 @@ class TocTree {
     const anchorsChanged = this.anchorsDirty;
     if (anchorsChanged) this.refreshAnchors();
     const s = window.scrollY + this.readLine();
-    const activeChanged = this.syncState(s);
+    const activeChanged = this.syncState(s, animateBranches);
     const geometryChanged = this.geoDirty;
-    if (geometryChanged) this.measure();
+    const beforeBranchChange = this.beforeBranchChange;
+    this.beforeBranchChange = null;
+    if (geometryChanged) {
+      // 圆点要按最终排版量，先移除上一次开合留在行上的临时位移。
+      this.branchMotion?.clear();
+      this.measure();
+    }
     if (!this.ready) return;
 
     if (geometryChanged || anchorsChanged) {
@@ -1052,6 +1073,7 @@ class TocTree {
       this.started = false;
     }
     this.ensureLoop();
+    if (beforeBranchChange) this.branchMotion?.play(beforeBranchChange, this.motionRows);
   }
 
   private isVisible(): boolean {
@@ -1120,7 +1142,7 @@ class TocTree {
   }
 
   /** 高亮 / 展开 / 折叠：只在状态真的变了时才写 DOM */
-  private syncState(s: number): boolean {
+  private syncState(s: number, animateBranches: boolean): boolean {
     const last = lastAnchorAtOrBefore(this.anchors, s);
     const activeIdx = this.anchors[last]?.index ?? -1;
     const activeChanged = activeIdx !== this.lastActiveIndex;
@@ -1148,7 +1170,7 @@ class TocTree {
     }
     this.stateRevision = branchRevision;
 
-    let openedChanged = false;
+    const branchChanges: Array<{ node: NodeGeo; open: boolean }> = [];
 
     for (let i = 0; i < this.nodes.length; i += 1) {
       const node = this.nodes[i]!;
@@ -1170,9 +1192,7 @@ class TocTree {
       const shouldOpen = mode === 'auto' ? isActive || isAncestor : manualOpen.has(node.slug);
 
       if (shouldOpen !== node.item.classList.contains('is-open')) {
-        node.item.classList.toggle('is-open', shouldOpen);
-        node.caret?.setAttribute('aria-expanded', String(shouldOpen));
-        openedChanged = true;
+        branchChanges.push({ node, open: shouldOpen });
       }
     }
 
@@ -1186,7 +1206,14 @@ class TocTree {
       }
     }
 
-    if (openedChanged) {
+    if (branchChanges.length) {
+      if (animateBranches && this.started) {
+        this.beforeBranchChange = this.branchMotion?.capture(this.motionRows) ?? null;
+      }
+      for (const { node, open } of branchChanges) {
+        node.item.classList.toggle('is-open', open);
+        node.caret?.setAttribute('aria-expanded', String(open));
+      }
       this.geoDirty = true;
       this.refreshHeader();
     }
@@ -1982,18 +2009,21 @@ let cleanupListeners: (() => void) | null = null;
 
 /** 上一次的滚动位置：用来判断「往下滑还是往上滑」 */
 let lastScrollY = 0;
+let lastScrollFrame = 0;
 /** 箭头朝向（下滑 = 朝下，上滑 = 调头朝上） */
 let scrollDir: 'down' | 'up' = 'down';
 
 function onScroll(): void {
   if (scrollRaf) return;
-  scrollRaf = requestAnimationFrame(() => {
+  scrollRaf = requestAnimationFrame((now) => {
     scrollRaf = 0;
 
     // 先判方向：小于 1.5px 的抖动不触发调头，避免箭头来回抽搐
     const y = window.scrollY;
     const delta = y - lastScrollY;
     lastScrollY = y;
+    const frameTime = clamp(now - lastScrollFrame, 8, 34);
+    lastScrollFrame = now;
     if (Math.abs(delta) > 1.5) {
       const next: 'down' | 'up' = delta > 0 ? 'down' : 'up';
       if (next !== scrollDir) {
@@ -2006,7 +2036,9 @@ function onScroll(): void {
     // 开始翻文章 = 长按拖动结束：把人工位移让回自动跟随
     for (const tree of trees) tree.releasePanOffset();
 
-    for (const tree of trees) tree.update();
+    // 快速滑过一串标题时直接跟到当前章节，避免连续启动和取消开合动画。
+    const animateBranches = Math.abs(delta) < frameTime * 1.2;
+    for (const tree of trees) tree.update(animateBranches);
   });
 }
 
@@ -2054,8 +2086,12 @@ function toggleBranch(slug: string, tree: TocTree): void {
     mode = 'manual';
     persistMode();
   }
-  if (manualOpen.has(slug)) manualOpen.delete(slug);
-  else manualOpen.add(slug);
+  if (manualOpen.delete(slug)) {
+    // 允许手动收起当前分支；读到下一节时再恢复按阅读位置展开。
+    pauseOpenForSlug = tree.activeSlug();
+  } else {
+    manualOpen.add(slug);
+  }
   refreshAll();
 }
 
@@ -2102,6 +2138,7 @@ function initToc(): void {
   manualOpen.clear();
   pauseOpenForSlug = null;
   lastScrollY = window.scrollY;
+  lastScrollFrame = performance.now();
   scrollDir = 'down';
 
   for (const el of els) {
