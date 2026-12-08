@@ -26,13 +26,11 @@
  *
  * ② 箭头用「整条路径的百分比」定位
  *    滚动位置 → 落在哪两个节点之间 → 换算成路径长度百分比 p；
- *    p 做一次指数平滑（每帧追 28%）再写到 transform 上。
- *    于是：普通滚动时箭头跟着走不抖，点目录跳转 / 展开折叠时箭头也是滑过去的。
+ *    同一条路径上用弹簧平滑进度；分支切换后直接对齐到新路径上的阅读位置。
  *
- * ③ 展开 / 折叠用 grid-template-rows，箭头靠「逐帧重算」跟住动画
- *    高度是 CSS 过渡出来的，兄弟节点的位置在动画期间一直在动，
- *    所以动画那 460ms 里逐帧重算坐标（每帧几十次 getBoundingClientRect，很便宜）。
- *    被折叠盒子裁掉的那部分节点不画进路径，避免线「跑出」折叠区域。
+ * ③ 目录按章节切换布局
+ *    分支只在当前章节或目录开关变化时重排一次；滚动帧复用轨迹和窗口尺寸。
+ *    纸飞机继续沿着路径缓动，折叠的分支从布局和键盘导航里一起移除。
  */
 import { onPageLoad, onBeforeSwap } from './pageload';
 
@@ -43,6 +41,7 @@ const ARROW_CX = 9;
 const ARROW_CY = 10.5;
 /** 45° 折角的小圆角半径 */
 const CORNER = 3.2;
+const desktop = window.matchMedia('(min-width: 1024px)');
 
 /* -------------------------------------------------------------------
  * 弹簧参数（晚到一点点 + 速度曲线下降，**不过冲**）
@@ -65,11 +64,6 @@ interface Spring {
   value: number;
   velocity: number;
 }
-/** 展开/折叠动画时长，与 toc.css 保持一致 */
-const ANIM_MS = 460;
-/** 白底海岸线纸面：先关闭，目录直接贴在方格纸上；要恢复时改回 true 并还原 CSS */
-const PAPER_ENABLED = true;
-
 /* -------------------------------------------------------------------
  * 目录窗口（长目录的「跟随」策略）
  * -------------------------------------------------------------------
@@ -148,6 +142,7 @@ try {
 
 /** manual 模式下展开着的分支（slug 集合） */
 const manualOpen = new Set<string>();
+let branchRevision = 0;
 
 /** 点了「收起全部」之后，停在当前这一节期间不再自动展开 */
 let pauseOpenForSlug: string | null = null;
@@ -179,6 +174,7 @@ function wheelPx(event: WheelEvent, page: number): number {
 }
 
 interface NodeGeo {
+  index: number;
   /** <li>；根节点没有 li，直接用 <a> */
   item: HTMLElement;
   link: HTMLElement;
@@ -204,8 +200,32 @@ interface NodeGeo {
   drawn: boolean;
 }
 
+interface RailSegment {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  start: number;
+  end: number;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
+}
+
+function setClass(element: HTMLElement, name: string, enabled: boolean): void {
+  if (element.classList.contains(name) !== enabled) element.classList.toggle(name, enabled);
+}
+
+function lastAnchorAtOrBefore(nodes: NodeGeo[], y: number): number {
+  let low = 0;
+  let high = nodes.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (nodes[middle]!.anchor <= y) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
 }
 
 class TocTree {
@@ -215,8 +235,6 @@ class TocTree {
   private fill: SVGPathElement;
   private playhead: HTMLElement;
   private arrow: SVGElement;
-  /** 整棵树共用的一张纸：按每行文字实际位置算出的封闭轮廓 */
-  private paper: SVGSVGElement | null = null;
   private paperPath: SVGPathElement | null = null;
   private viewport: HTMLElement | null;
   private foldable: HTMLElement | null;
@@ -233,10 +251,6 @@ class TocTree {
   private pinTreeH = 0;
   private pinGeomDirty = true;
   private pinFootEl: HTMLElement | null = null;
-  /** 展开/折叠后延迟一次几何重算，避免 0.4s 动画期间每帧重画纸面 */
-  private measureTimer = 0;
-  /** 纸面是否落后于最新几何（动画期间只更新轨道，结束后再补纸面） */
-  private paperDirty = false;
   /** 手动拖动目录叠上去的位移（相对自动跟随；只在长目录的窗口里生效） */
   private pinOffset = 0;
   /** 鼠标正按着目录拖动；此时不要把手动位移让位给自动跟随 */
@@ -262,8 +276,10 @@ class TocTree {
   private expandBtn: HTMLButtonElement | null;
 
   private nodes: NodeGeo[] = [];
-  private total = 0;
-  /** 浏览器自己算的路径总长（dasharray / getPointAtLength 都用它） */
+  private anchors: NodeGeo[] = [];
+  private drawnAnchors: NodeGeo[] = [];
+  private segments: RailSegment[] = [];
+  /** 轨迹与飞机使用同一份线段和累计长度 */
   private svgLength = 0;
 
   /* ---- 竖屏悬浮窗（variant="float" 才有） ---- */
@@ -319,11 +335,11 @@ class TocTree {
   private started = false;
   private lastTick = 0;
   private lastActiveIndex = -2;
+  private stateRevision = -1;
 
   private raf = 0;
   private geoDirty = true;
   private anchorsDirty = true;
-  private animUntil = 0;
   private ready = false;
 
   private observer: ResizeObserver | null = null;
@@ -338,7 +354,6 @@ class TocTree {
     this.fill = tree.querySelector<SVGPathElement>('[data-toc-rail-fill]')!;
     this.playhead = tree.querySelector<HTMLElement>('[data-toc-playhead]')!;
     this.arrow = tree.querySelector<SVGElement>('.toc-playhead__arrow')!;
-    this.paper = tree.querySelector<SVGSVGElement>('[data-toc-paper]');
     this.paperPath = tree.querySelector<SVGPathElement>('[data-toc-paper-path]');
     this.viewport = tree.closest('[data-toc-viewport]');
     this.foldable = tree.closest('[data-toc-foldable]');
@@ -392,6 +407,7 @@ class TocTree {
 
       indexOf.set(item, nodes.length);
       nodes.push({
+        index: nodes.length,
         item,
         link,
         dot,
@@ -442,26 +458,37 @@ class TocTree {
       node.caret?.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
-        toggleBranch(node.slug);
+        toggleBranch(node.slug, this);
       });
     }
 
     this.autoBtn?.addEventListener('click', () => {
-      setMode(mode === 'auto' ? 'manual' : 'auto');
+      setMode(mode === 'auto' ? 'manual' : 'auto', this);
     });
 
     this.expandBtn?.addEventListener('click', () => {
-      setAllOpen(!this.isAllOpen());
+      setAllOpen(!this.isAllOpen(), this);
     });
 
+    if (this.inline && this.foldable) {
+      this.foldable.inert = this.foldable.classList.contains('is-collapsed');
+    }
     this.foldBtn?.addEventListener('click', () => {
       if (!this.foldable) return;
       const collapsed = this.foldable.classList.toggle('is-collapsed');
       this.foldBtn?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
       this.foldBtn?.setAttribute('aria-label', collapsed ? '展开目录' : '收起目录');
-      this.markAnimating();
+      this.foldable.inert = collapsed;
+      invalidateAllAnchors();
       this.requestUpdate();
     });
+    if (this.inline) {
+      this.foldable?.addEventListener('transitionend', (event) => {
+        if (event.target === this.foldable && event.propertyName === 'grid-template-rows') {
+          invalidateAllAnchors();
+        }
+      });
+    }
 
     /* ---------- 悬浮窗自己的那几个开关 ---------- */
     if (this.float) {
@@ -499,23 +526,23 @@ class TocTree {
     }
 
     if (typeof ResizeObserver !== 'undefined') {
-      let first = true;
-      this.observer = new ResizeObserver(() => {
-        // 布局变了：目录窗口的可用高度要重新量
-        this.pinRoomH = 0;
-        this.pinGeomDirty = true;
-        // 视口尺寸变了，之前认定的滚动容器可能已经不该由它滚了
-        this.scroller = null;
-        if (first) {
-          // 元素刚出现（例如从 display:none 切成可见）：箭头直接放到位，别从 0 滑过来
-          first = false;
-          this.started = false;
+      let width = -1;
+      let height = -1;
+      this.observer = new ResizeObserver(([entry]) => {
+        if (!entry) return;
+        const { width: nextWidth, height: nextHeight } = entry.contentRect;
+        if (width === nextWidth && height === nextHeight) return;
+        // 分支切换在 update 中已经重建。这里补上独立的尺寸变化（字体、断点等）。
+        const borderHeight = entry.borderBoxSize[0]?.blockSize ?? nextHeight;
+        if (width !== nextWidth || Math.abs(borderHeight - this.pinTreeH) > 0.5) {
           this.geoDirty = true;
-          this.requestUpdate();
-          return;
+          this.pinGeomDirty = true;
+          this.pinRoomH = 0;
+          this.scroller = null;
+          onScroll();
         }
-        // 分支展开/折叠会让树高连续变化：等布局停下来再量一次
-        this.scheduleMeasure(140);
+        width = nextWidth;
+        height = nextHeight;
       });
       this.observer.observe(this.tree);
     }
@@ -660,8 +687,6 @@ class TocTree {
     this.raf = 0;
     if (this.pinAnimRaf) cancelAnimationFrame(this.pinAnimRaf);
     this.pinAnimRaf = 0;
-    if (this.measureTimer) window.clearTimeout(this.measureTimer);
-    this.measureTimer = 0;
     this.cancelPinOffsetAnim();
     if (this.float && this.floatPadH) {
       document.documentElement.classList.remove('toc-float-open');
@@ -670,29 +695,11 @@ class TocTree {
     }
   }
 
-  private markAnimating(): void {
-    this.animUntil = performance.now() + ANIM_MS;
-  }
-
-  /**
-   * 布局还在连续变化（例如分支 0.4s 的 grid-template-rows 动画）时，
-   * 不要每一帧 measure + 重建纸面；等它停下来再统一量一次。
-   */
-  private scheduleMeasure(delay = 140): void {
-    if (this.measureTimer) window.clearTimeout(this.measureTimer);
-    this.measureTimer = window.setTimeout(() => {
-      this.measureTimer = 0;
-      this.geoDirty = true;
-      this.pinGeomDirty = true;
-      this.requestUpdate();
-    }, delay);
-  }
-
   // ---------------------------------------------------------------
   // 几何：圆点坐标 + 轨迹路径
   // ---------------------------------------------------------------
 
-  private measure(withPaper = true): void {
+  private measure(): void {
     this.geoDirty = false;
 
     const base = this.rail.getBoundingClientRect();
@@ -702,35 +709,43 @@ class TocTree {
       return;
     }
     this.ready = true;
-    this.playhead.classList.remove('is-hidden');
+    this.pinTreeH = this.tree.offsetHeight;
 
     for (const node of this.nodes) {
-      node.drawn = this.isDrawn(node);
+      node.drawn = node.parent < 0 || (
+        this.nodes[node.parent]!.drawn && this.nodes[node.parent]!.item.classList.contains('is-open')
+      );
+      if (!node.drawn) continue;
       const rect = node.dot.getBoundingClientRect();
       node.x = rect.left + rect.width / 2 - base.left;
       node.y = rect.top + rect.height / 2 - base.top;
     }
 
     const parts: string[] = [];
-    let cum = 0;
+    const segments: RailSegment[] = [];
+    let length = 0;
+    let x = 0;
+    let y = 0;
+    const lineTo = (nextX: number, nextY: number) => {
+      const dx = nextX - x;
+      const dy = nextY - y;
+      const end = length + Math.hypot(dx, dy);
+      if (end === length) return;
+      segments.push({ x, y, dx, dy, start: length, end });
+      parts.push(`L ${nextX.toFixed(2)} ${nextY.toFixed(2)}`);
+      length = end;
+      x = nextX;
+      y = nextY;
+    };
     let prev: NodeGeo | null = null;
-    /** 上一个节点被折叠裁掉了 —— 断开子路径，别画出一根乱窜的线 */
-    let broken = false;
-
     for (const node of this.nodes) {
       if (!node.drawn) continue;
 
-      if (node.y > this.clipBottom(node, base.top) + 0.5) {
-        // 这一支还没展开：不画
-        node.drawn = false;
-        broken = true;
-        continue;
-      }
-
-      if (broken || !prev) {
-        parts.push(`M ${node.x.toFixed(2)} ${node.y.toFixed(2)}`);
-        broken = false;
-        node.cum = cum;
+      if (!prev) {
+        x = node.x;
+        y = node.y;
+        parts.push(`M ${x.toFixed(2)} ${y.toFixed(2)}`);
+        node.cum = 0;
         prev = node;
         continue;
       }
@@ -739,11 +754,7 @@ class TocTree {
       const dx = node.x - prev.x;
       const adx = Math.abs(dx);
 
-      if (adx < 0.6) {
-        // 同级：一条直线
-        parts.push(`L ${node.x.toFixed(2)} ${node.y.toFixed(2)}`);
-        cum += Math.abs(dy);
-      } else if (dy > adx + CORNER + 2) {
+      if (adx >= 0.6 && dy > adx + CORNER + 2) {
         /**
          * 分级：竖向下来 → 小圆角 → 正负 45° 斜线直接扎进子圆点。
          * （不画大圆弧：45° 折线的「树杈」感更利落，也和箭头跟着线走向 45° 呼应）
@@ -752,53 +763,39 @@ class TocTree {
         const dirX = dx > 0 ? 1 : -1;
         const cy = node.y - adx; // 45° 段的起点（在竖向轨道上）
 
-        parts.push(`L ${prev.x.toFixed(2)} ${(cy - CORNER).toFixed(2)}`);
-        cum += cy - CORNER - prev.y;
-
-        // 竖向切线 → 45° 切线的小圆角（二次贝塞尔，两端切线都对得上）
+        const cornerTop = cy - CORNER;
+        lineTo(prev.x, cornerTop);
+        // 圆角只有几像素。把它细分成线段，绘制与采样共用缓存。
         const bx = prev.x + 0.7071 * CORNER * dirX;
         const by = cy + 0.7071 * CORNER;
-        parts.push(
-          `Q ${prev.x.toFixed(2)} ${cy.toFixed(2)} ${bx.toFixed(2)} ${by.toFixed(2)}`,
-        );
-        cum += 1.9 * CORNER;
-
-        // 45° 斜线，终点就是子圆点的圆心
-        parts.push(`L ${node.x.toFixed(2)} ${node.y.toFixed(2)}`);
-        cum += Math.hypot(node.x - bx, node.y - by);
-      } else {
-        // 行高太矮（塞不下 45° 折线）：退化成一条带小圆角的斜线
-        parts.push(`L ${node.x.toFixed(2)} ${node.y.toFixed(2)}`);
-        cum += Math.hypot(dx, dy);
+        for (let step = 1; step <= 4; step += 1) {
+          const t = step / 4;
+          const u = 1 - t;
+          lineTo(prev.x + (bx - prev.x) * t * t, u * u * cornerTop + 2 * u * t * cy + t * t * by);
+        }
       }
-
-      node.cum = cum;
+      lineTo(node.x, node.y);
+      node.cum = length;
       prev = node;
     }
 
-    this.total = cum;
     for (const node of this.nodes) {
       if (!node.drawn) continue;
-      node.norm = this.total > 0 ? node.cum / this.total : 0;
+      node.norm = length > 0 ? node.cum / length : 0;
     }
 
+    this.paintPaper(base);
+    setClass(this.playhead, 'is-hidden', length === 0);
     const d = parts.join(' ');
     this.ghost.setAttribute('d', d);
     this.fill.setAttribute('d', d);
-    this.svgLength = d ? this.fill.getTotalLength() : 0;
+    this.segments = segments;
+    this.svgLength = length;
 
     // 实线段：先铺满整条路径，再用 dashoffset 把它「缩」成 p 的比例
     this.fill.style.strokeDasharray = `${this.svgLength} ${this.svgLength}`;
 
-    // 纸面最后算：它只依赖文字行的位置，量完轨迹顺手重画一次。
-    // 分支动画期间每帧只更新轨道，纸面留到动画结束后再补。
-    if (withPaper) {
-      this.paintPaper(base);
-      this.paperDirty = false;
-      this.pinGeomDirty = true;
-    } else {
-      this.paperDirty = true;
-    }
+    this.pinGeomDirty = true;
   }
 
   /**
@@ -807,7 +804,6 @@ class TocTree {
    * 边缘再加一点确定性抖动，形成撕纸海岸线。
    */
   private paintPaper(base: DOMRect): void {
-    if (!PAPER_ENABLED) return;
     const path = this.paperPath;
     if (!path) return;
 
@@ -825,8 +821,7 @@ class TocTree {
     let bottom = Number.NEGATIVE_INFINITY;
 
     for (const text of texts) {
-      const branch = text.closest('.toc-branch');
-      if (branch && !branch.parentElement?.classList.contains('is-open')) continue;
+      if (text.closest('.toc-node:not(.is-open) > .toc-branch')) continue;
       const rect = text.getBoundingClientRect();
       if (rect.width < 2 || rect.height < 2) continue;
       const textTop = rect.top - base.top;
@@ -873,12 +868,19 @@ class TocTree {
       (a, b) => a - b,
     );
     const spans: Band[] = [];
+    bands.sort((a, b) => a.top - b.top);
+    let bandIndex = 0;
+    let active: Band[] = [];
     for (let i = 0; i < ys.length - 1; i += 1) {
       const y0 = ys[i]!;
       const y1 = ys[i + 1]!;
       if (y1 - y0 < 0.1) continue;
       const mid = (y0 + y1) / 2;
-      const active = bands.filter((b) => b.top <= mid && b.bottom >= mid);
+      active = active.filter((band) => band.bottom >= mid);
+      while (bandIndex < bands.length && bands[bandIndex]!.top <= mid) {
+        const band = bands[bandIndex++]!;
+        if (band.bottom >= mid) active.push(band);
+      }
       if (!active.length) continue;
       const left = Math.min(...active.map((b) => b.left));
       const right = Math.max(...active.map((b) => b.right));
@@ -986,31 +988,6 @@ class TocTree {
     path.setAttribute('d', `${d} Z`);
   }
 
-  /** 这个节点是否被某个「没展开的」折叠盒子裁掉 */
-  private isDrawn(node: NodeGeo): boolean {
-    let el: HTMLElement | null = node.item.parentElement;
-    while (el && el !== this.tree) {
-      if (el.classList.contains('toc-branch') && !el.parentElement?.classList.contains('is-open')) {
-        return false;
-      }
-      el = el.parentElement;
-    }
-    return true;
-  }
-
-  /** 被折叠盒子裁到的下边界（相对轨迹顶部）；没被裁返回 Infinity */
-  private clipBottom(node: NodeGeo, top: number): number {
-    let limit = Number.POSITIVE_INFINITY;
-    let el: HTMLElement | null = node.item.parentElement;
-    while (el && el !== this.tree) {
-      if (el.classList.contains('toc-branch')) {
-        limit = Math.min(limit, el.getBoundingClientRect().bottom - top);
-      }
-      el = el.parentElement;
-    }
-    return limit;
-  }
-
   // ---------------------------------------------------------------
   // 滚动位置 → 状态 / 箭头目标
   // ---------------------------------------------------------------
@@ -1031,33 +1008,60 @@ class TocTree {
     }
 
     // 保险：锚点必须单调不减，否则算出来的进度会来回跳
+    this.anchors = this.nodes.filter((node) => Number.isFinite(node.anchor));
     let last = Number.NEGATIVE_INFINITY;
-    for (const node of this.nodes) {
-      if (!Number.isFinite(node.anchor)) continue;
+    for (const node of this.anchors) {
       if (node.anchor < last) node.anchor = last;
       last = node.anchor;
     }
   }
 
   update(): void {
-    // 悬浮窗没露面就别算：它在 DOM 里始终有布局，但白白量一遍没意义
-    if (this.float && !this.syncFloat()) return;
-    // 桌面上的内联目录 / 手机上的侧栏都不可见：
-    // 滚动帧里不必为看不见的树跑 syncState、量几何、写 transform。
-    // 用 getClientRects 而不是 offsetParent：0 宽的内联卡片仍可能有 offsetParent。
-    if (this.tree.getClientRects().length === 0) return;
+    if (this.float && this.syncFloat() && !this.floatOpen) this.syncPillProgress();
 
-    if (this.geoDirty) this.measure();
-    if (!this.ready) return;
-    if (this.anchorsDirty) this.refreshAnchors();
+    if (!this.isVisible()) {
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      if (this.started) {
+        this.started = false;
+        this.geoDirty = true;
+        this.stateRevision = -1;
+      }
+      return;
+    }
 
+    const anchorsChanged = this.anchorsDirty;
+    if (anchorsChanged) this.refreshAnchors();
     const s = window.scrollY + this.readLine();
-    this.syncState(s);
+    const activeChanged = this.syncState(s);
+    const geometryChanged = this.geoDirty;
+    if (geometryChanged) this.measure();
+    if (!this.ready) return;
+
+    if (geometryChanged || anchorsChanged) {
+      this.drawnAnchors = this.anchors.filter((node) => node.drawn);
+    }
+    if (activeChanged && this.inline && this.lastActiveIndex >= 0) {
+      this.scrollIntoViewport(this.nodes[this.lastActiveIndex]!);
+    }
     this.computeTarget(s);
-    // 弹簧还在路上时也要先把窗口摆对（滚轮翻目录、刚露面都要立刻生效）
-    this.syncWindow(this.samplePath()?.y ?? 0);
-    this.syncPillProgress();
+    // 路径换了以后同一个百分比指向另一个节点，直接把飞机落到新路径的阅读位置。
+    if (geometryChanged) {
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.started = false;
+    }
     this.ensureLoop();
+  }
+
+  private isVisible(): boolean {
+    if (this.float) return this.floatShown && this.floatOpen;
+    if (this.inline) {
+      if (this.foldable?.inert || !this.card) return false;
+      const rect = this.card.getBoundingClientRect();
+      return rect.width > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
+    }
+    return desktop.matches;
   }
 
   /**
@@ -1116,11 +1120,11 @@ class TocTree {
   }
 
   /** 高亮 / 展开 / 折叠：只在状态真的变了时才写 DOM */
-  private syncState(s: number): void {
-    let activeIdx = -1;
-    for (let i = 0; i < this.nodes.length; i += 1) {
-      if (this.nodes[i]!.anchor <= s) activeIdx = i;
-    }
+  private syncState(s: number): boolean {
+    const last = lastAnchorAtOrBefore(this.anchors, s);
+    const activeIdx = this.anchors[last]?.index ?? -1;
+    const activeChanged = activeIdx !== this.lastActiveIndex;
+    if (!activeChanged && this.stateRevision === branchRevision) return false;
 
     const ancestors = new Set<number>();
     let cursor = activeIdx >= 0 ? this.nodes[activeIdx]!.parent : -1;
@@ -1133,11 +1137,16 @@ class TocTree {
     // （这就是「自动收起：关」的意思 —— 往上滑也不会把看过的收回去）
     const activeSlug = activeIdx >= 0 ? this.nodes[activeIdx]!.slug : null;
     if (mode === 'manual' && pauseOpenForSlug !== activeSlug) {
-      for (let i = 0; i < this.nodes.length; i += 1) {
-        const node = this.nodes[i]!;
-        if (node.hasBranch && (i === activeIdx || ancestors.has(i))) manualOpen.add(node.slug);
-      }
+      const openBranch = (index: number) => {
+        const node = this.nodes[index];
+        if (!node?.hasBranch || manualOpen.has(node.slug)) return;
+        manualOpen.add(node.slug);
+        branchRevision++;
+      };
+      openBranch(activeIdx);
+      ancestors.forEach(openBranch);
     }
+    this.stateRevision = branchRevision;
 
     let openedChanged = false;
 
@@ -1145,7 +1154,7 @@ class TocTree {
       const node = this.nodes[i]!;
       const isActive = i === activeIdx;
       const isAncestor = ancestors.has(i);
-      const passed = node.isRoot || node.anchor <= s + 0.5;
+      const passed = node.isRoot || (i <= activeIdx && Number.isFinite(node.anchor));
 
       // classList.toggle(force) 即使状态没变也会写一次属性；
       // 长目录在滚动帧里每帧 3 次 × N 行会把 style recalc 顶满。
@@ -1162,14 +1171,14 @@ class TocTree {
 
       if (shouldOpen !== node.item.classList.contains('is-open')) {
         node.item.classList.toggle('is-open', shouldOpen);
+        node.caret?.setAttribute('aria-expanded', String(shouldOpen));
         openedChanged = true;
       }
     }
 
-    if (activeIdx !== this.lastActiveIndex) {
+    if (activeChanged) {
       const changed = this.lastActiveIndex !== -2; // 首次落位不算「换了一节」
       this.lastActiveIndex = activeIdx;
-      if (activeIdx >= 0) this.scrollIntoViewport(this.nodes[activeIdx]!);
       // 换到另一节了 → 悬浮窗结束「手动翻目录」，目标归零，平滑回到跟随状态
       if (this.float && changed && this.floatOffsetTarget !== 0) {
         this.floatOffsetTarget = 0;
@@ -1178,11 +1187,10 @@ class TocTree {
     }
 
     if (openedChanged) {
-      this.markAnimating();
+      this.geoDirty = true;
       this.refreshHeader();
-      // 展开动画期间树高每帧都在变：先让 tick 每帧只修轨道，动画结束再补纸面
-      this.scheduleMeasure(180);
     }
+    return activeChanged;
   }
 
   /** 「展开全部」用的：所有带子项的 slug */
@@ -1226,14 +1234,6 @@ class TocTree {
       this.expandBtn.title = label;
       this.expandBtn.setAttribute('aria-label', label);
     }
-
-    for (const node of this.nodes) {
-      if (!node.caret) continue;
-      node.caret.setAttribute(
-        'aria-expanded',
-        node.item.classList.contains('is-open') ? 'true' : 'false',
-      );
-    }
   }
 
   /**
@@ -1241,17 +1241,13 @@ class TocTree {
    * 跨页章节没有锚点，只当路标画线，不参与插值（否则中间会算出 Infinity 跳跃）。
    */
   private computeTarget(s: number): void {
-    const drawn = this.nodes.filter((n) => n.drawn && Number.isFinite(n.anchor));
+    const drawn = this.drawnAnchors;
     if (!drawn.length) {
       this.targetP = 0;
       return;
     }
 
-    let j = 0;
-    for (let i = 0; i < drawn.length; i += 1) {
-      if (drawn[i]!.anchor <= s) j = i;
-    }
-
+    const j = Math.max(0, lastAnchorAtOrBefore(drawn, s));
     const current = drawn[j]!;
     const next = drawn[j + 1];
 
@@ -1303,11 +1299,10 @@ class TocTree {
       const sample = this.samplePath();
       this.rotation = { value: sample ? this.continuousAngle(sample.angle) : 0, velocity: 0 };
       this.lastTick = performance.now();
-      this.apply();
+      this.apply(sample);
       return;
     }
 
-    const now = performance.now();
     const sample = this.samplePath();
     const settled =
       Math.abs(this.targetP - this.position.value) < SPRING_EPS &&
@@ -1318,7 +1313,10 @@ class TocTree {
     // 悬浮窗手动翻的位置还在往回收 / 还在追滚轮：这一小段也要逐帧跑
     const easing = this.float && this.floatOffset !== this.floatOffsetTarget;
 
-    if (settled && !easing && now >= this.animUntil) return;
+    if (settled && !easing) {
+      this.syncWindow(sample?.y ?? 0);
+      return;
+    }
     this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -1328,17 +1326,6 @@ class TocTree {
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTick) / 1000));
     this.lastTick = now;
-
-    const animating = now < this.animUntil;
-    if (animating) {
-      // 展开/折叠动画期间几何在变（后面的兄弟节点在往下挪）：
-      // 只逐帧修轨道，纸面在动画结束后统一补，避免每帧重建大路径
-      this.measure(false);
-      this.computeTarget(window.scrollY + this.readLine());
-    } else if (this.paperDirty) {
-      // 动画结束后的第一帧：把纸面补到最终几何
-      this.measure();
-    }
 
     // ① 沿轨迹的位置（弹簧 → 轻微跟手惯性）
     let moving = this.integrate(this.position, this.targetP, POS_SPRING, dt);
@@ -1365,8 +1352,8 @@ class TocTree {
       moving = true;
     }
 
-    this.apply();
-    if (moving || animating) this.raf = requestAnimationFrame(this.tick);
+    this.apply(sample);
+    if (moving) this.raf = requestAnimationFrame(this.tick);
   };
 
   /** 轨迹当前点 + 切线方向（deg，已含「往上滑反 180°」） */
@@ -1374,29 +1361,30 @@ class TocTree {
     if (!this.svgLength) return null;
 
     const len = clamp(this.position.value, 0, 1) * this.svgLength;
-    try {
-      const span = Math.min(1.2, this.svgLength / 2);
-      const p0 = this.fill.getPointAtLength(Math.max(0, len - span));
-      const p1 = this.fill.getPointAtLength(Math.min(this.svgLength, len + span));
-      const point = this.fill.getPointAtLength(len);
+    const span = Math.min(1.2, this.svgLength / 2);
+    const p0 = this.pointOnRail(Math.max(0, len - span));
+    const p1 = this.pointOnRail(Math.min(this.svgLength, len + span));
+    const point = this.pointOnRail(len);
+    const sign = scrollDir === 'up' ? -1 : 1;
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const angle = Math.hypot(dx, dy) < 1e-3
+      ? (sign === 1 ? 0 : 180)
+      : (Math.atan2(-dx * sign, dy * sign) * 180) / Math.PI;
+    return { ...point, angle };
+  }
 
-      let ax = p1.x - p0.x;
-      let ay = p1.y - p0.y;
-      if (Math.hypot(ax, ay) < 1e-3) {
-        ax = 0;
-        ay = 1;
-      }
-
-      // 往上滑时整条轨迹反着走：箭头也跟着反向
-      const sign = scrollDir === 'up' ? -1 : 1;
-      return {
-        x: point.x,
-        y: point.y,
-        angle: (Math.atan2(-ax * sign, ay * sign) * 180) / Math.PI,
-      };
-    } catch {
-      return null;
+  private pointOnRail(length: number): { x: number; y: number } {
+    let low = 0;
+    let high = this.segments.length - 1;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (this.segments[middle]!.end < length) low = middle + 1;
+      else high = middle;
     }
+    const segment = this.segments[low]!;
+    const ratio = (length - segment.start) / (segment.end - segment.start);
+    return { x: segment.x + segment.dx * ratio, y: segment.y + segment.dy * ratio };
   }
 
   /**
@@ -1414,7 +1402,7 @@ class TocTree {
     return base + delta;
   }
 
-  private apply(): void {
+  private apply(sample: ReturnType<TocTree['samplePath']>): void {
     if (!this.svgLength) {
       this.syncWindow(0);
       return;
@@ -1423,7 +1411,6 @@ class TocTree {
     const len = clamp(this.position.value, 0, 1) * this.svgLength;
     this.fill.style.strokeDashoffset = `${this.svgLength - len}`;
 
-    const sample = this.samplePath();
     if (!sample) {
       this.syncWindow(0);
       return;
@@ -1447,6 +1434,7 @@ class TocTree {
 
   /** 纸飞机走到 arrowY 了：让所在的「窗口」重新摆一次（侧栏 / 悬浮窗各有各的算法） */
   private syncWindow(arrowY: number): void {
+    this.lastArrowY = arrowY;
     if (this.float) this.updateFloat(arrowY);
     else this.updatePin(arrowY);
   }
@@ -1497,8 +1485,9 @@ class TocTree {
   private refreshPinGeometry(card: HTMLElement): void {
     this.pinFootEl ??= card.querySelector<HTMLElement>('.toc-foot');
     const foot = this.pinFootEl;
-    this.pinFootH = foot ? foot.getBoundingClientRect().height : 0;
-    this.pinTreeH = this.tree.getBoundingClientRect().height;
+    const height = foot ? foot.getBoundingClientRect().height : 0;
+    if (height !== this.pinFootH) this.pinRoomH = 0;
+    this.pinFootH = height;
     this.pinGeomDirty = false;
   }
 
@@ -1521,19 +1510,13 @@ class TocTree {
     const card = this.card;
     // 悬浮窗由 updateFloat 全权负责，绝不能套用侧栏的窗口算法
     if (this.float) return;
-    // 移动端折叠卡有自己的一套：CSS 限高 + 内滚动条（见 toc.css），不掺和
-    if (!viewport || !card || this.inline) return;
+    // 移动端折叠卡由 CSS 限高，使用原生内滚动条。
+    if (!viewport || !card || this.inline || !desktop.matches || !this.ready) return;
 
-    const viewportRect = viewport.getBoundingClientRect();
-    // 侧栏在窄屏是被 display:none 藏起来的，别去量它
-    if (viewportRect.width < 40) return;
-
-    this.lastArrowY = arrowY;
-
-    // 滚动帧里只量一次 viewport；footer / tree 高度在 measure 后缓存
+    // 目录的位置和尺寸只在布局或导航显隐变化时重算。
     if (this.pinGeomDirty) this.refreshPinGeometry(card);
     const footH = this.pinFootH;
-    const room = this.pinRoom(footH, viewportRect);
+    const room = this.pinRoom(footH, viewport);
     const treeH = this.pinTreeH;
 
     const windowH = Math.min(treeH, room);
@@ -1542,8 +1525,8 @@ class TocTree {
 
     const height = pinned ? `${Math.round(windowH)}px` : '';
     if (viewport.style.maxHeight !== height) viewport.style.maxHeight = height;
-    viewport.classList.toggle('is-pinned', pinned);
-    viewport.classList.toggle('is-pannable', pinned);
+    setClass(viewport, 'is-pinned', pinned);
+    setClass(viewport, 'is-pannable', pinned);
     if (pinned) {
       if (viewport.title !== '长按拖动查看目录') viewport.title = '长按拖动查看目录';
     } else if (viewport.hasAttribute('title')) {
@@ -1563,8 +1546,8 @@ class TocTree {
     this.tree.style.transform = shift > 0.4 ? `translate3d(0, ${(-shift).toFixed(2)}px, 0)` : '';
 
     // 上下各有没露完的半行 → 让 CSS 在那一侧补一条淡出，看起来像被窗口裁住而不是断掉
-    viewport.classList.toggle('is-clipped-top', pinned && shift > 0.5);
-    viewport.classList.toggle('is-clipped-bottom', pinned && shift < maxShift - 0.5);
+    setClass(viewport, 'is-clipped-top', pinned && shift > 0.5);
+    setClass(viewport, 'is-clipped-bottom', pinned && shift < maxShift - 0.5);
   }
 
   /**
@@ -1576,12 +1559,12 @@ class TocTree {
    * 于是目录卡边滚边「长高」，看着像 bug。
    * 粘住之后顶端是固定的，可用高度也就是一个常量。
    */
-  private pinRoom(footH: number, viewportRect: DOMRect): number {
+  private pinRoom(footH: number, viewport: HTMLElement): number {
     const navHidden = !!document.querySelector('.nav-shell.is-hidden');
     if (!this.pinRoomH || this.pinInnerH !== window.innerHeight || this.pinNavHidden !== navHidden) {
-      const nav = document.querySelector<HTMLElement>('.nav-shell');
-      const navH = nav ? nav.getBoundingClientRect().height : 0;
-      const top = this.stuckTop(viewportRect) - (navHidden ? navH : 0);
+      const rect = viewport.getBoundingClientRect();
+      if (rect.width < 40) return 0;
+      const top = this.stuckTop(rect);
       this.pinRoomH = clamp(
         window.innerHeight - top - footH - PIN_GAP,
         PIN_MIN,
@@ -1627,7 +1610,7 @@ class TocTree {
       this.pinAnimRaf = 0;
     }
 
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (this.pinMaxShift <= 1 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.pinRatio = target;
       this.updatePin(this.lastArrowY);
       return;
@@ -1659,7 +1642,6 @@ class TocTree {
   refreshDirection(): void {
     // 1/4 ↔ 3/4 的缓动只属于侧栏窗口；内联卡片不需要这层 RAF
     if (!this.inline && !this.float) this.animatePinRatio();
-    this.requestUpdate();
   }
 
   // ---------------------------------------------------------------
@@ -1673,14 +1655,10 @@ class TocTree {
    * 已经滑到视口上方 —— 这时它已经彻底看不见了，悬浮窗才接上。
    * 上下各留一条线做滞回（FLOAT_SHOW_GAP），临界位置来回抖也不会闪。
    *
-   * 宽屏（≥1024px）那张卡连着悬浮窗一起是 display:none：面板量出来的宽度是 0，
-   * 直接判「不出面」，顺带把这一整轮计算都省掉。
+   * 宽屏使用侧栏目录，可以直接跳过悬浮窗的几何计算。
    */
   private syncFloat(): boolean {
-    const panel = this.floatPanel;
-    if (!panel) return false;
-
-    if (panel.getBoundingClientRect().width < 40) {
+    if (!this.floatPanel || desktop.matches) {
       this.setFloatShown(false);
       return false;
     }
@@ -1754,10 +1732,7 @@ class TocTree {
 
     // 收起成小胶囊了：看不见就别算（展开时 requestUpdate 会立刻补一次）
     if (!this.floatOpen) return;
-    // 面板还没布局（宽屏隐藏）：不量
-    if (viewport.getBoundingClientRect().width < 40) return;
-
-    const treeH = this.tree.getBoundingClientRect().height;
+    const treeH = this.pinTreeH;
     const maxH = clamp(window.innerHeight * FLOAT_WINDOW_RATIO, FLOAT_WINDOW_MIN, FLOAT_WINDOW_MAX);
     const windowH = Math.min(treeH, maxH);
     const maxShift = Math.max(0, treeH - windowH);
@@ -1769,7 +1744,7 @@ class TocTree {
       // 窗口高度变了（分支展开 / 折叠、换屏）：跳转让开的高度跟着改
       this.syncScrollPadding();
     }
-    viewport.classList.toggle('is-pinned', pinned);
+    setClass(viewport, 'is-pinned', pinned);
 
     const auto = pinned ? clamp(arrowY - windowH * FLOAT_PIN_RATIO, 0, maxShift) : 0;
     this.floatAutoShift = auto;
@@ -1779,8 +1754,8 @@ class TocTree {
     this.tree.style.transform = shift > 0.4 ? `translate3d(0, ${(-shift).toFixed(2)}px, 0)` : '';
 
     // 上下各有没露完的半行 → 让 CSS 在那一侧补一条淡出
-    viewport.classList.toggle('is-clipped-top', pinned && shift > 0.5);
-    viewport.classList.toggle('is-clipped-bottom', pinned && shift < maxShift - 0.5);
+    setClass(viewport, 'is-clipped-top', pinned && shift > 0.5);
+    setClass(viewport, 'is-clipped-bottom', pinned && shift < maxShift - 0.5);
   }
 
   /**
@@ -1805,8 +1780,11 @@ class TocTree {
 
     this.floatOffsetTarget = next - this.floatAutoShift;
     this.floatReturning = false;
-    if (!smooth) this.floatOffset = this.floatOffsetTarget;
-    this.requestUpdate();
+    if (smooth) this.ensureLoop();
+    else {
+      this.floatOffset = this.floatOffsetTarget;
+      this.updateFloat(this.lastArrowY);
+    }
     return true;
   }
 
@@ -1887,7 +1865,6 @@ class TocTree {
     // 展开时让树重新量一遍（收起期间几何没动过，但分支/窗口可能已经变了）
     if (open) this.geoDirty = true;
     this.syncScrollPadding();
-    this.markAnimating();
     this.requestUpdate();
   }
 
@@ -1973,12 +1950,25 @@ class TocTree {
   invalidateAnchors(): void {
     this.anchorsDirty = true;
     this.proseMeasured = false;
-    this.update();
   }
 
   requestUpdate(): void {
     this.update();
     this.refreshHeader();
+  }
+
+  invalidateViewport(widthChanged: boolean): void {
+    this.pinRoomH = 0;
+    this.proseMeasured = false;
+    if (widthChanged) {
+      this.pinGeomDirty = true;
+      this.geoDirty = true;
+      this.invalidateAnchors();
+    }
+  }
+
+  activeSlug(): string | null {
+    return this.nodes[this.lastActiveIndex]?.slug ?? null;
   }
 }
 
@@ -2038,21 +2028,19 @@ function persistMode(): void {
 }
 
 /** 切到手动模式前，把「当前展开着的」接管过来，画面不会突然一缩 */
-function adoptOpenBranches(): void {
-  for (const tree of trees) {
-    for (const slug of tree.getOpenSlugs()) manualOpen.add(slug);
-    break;
-  }
+function adoptOpenBranches(tree: TocTree): void {
+  for (const slug of tree.getOpenSlugs()) manualOpen.add(slug);
 }
 
 function refreshAll(): void {
+  branchRevision++;
   for (const tree of trees) tree.requestUpdate();
 }
 
 /** 自动收起（手风琴）开 / 关 */
-function setMode(next: TocMode): void {
+function setMode(next: TocMode, tree: TocTree): void {
   if (mode === next) return;
-  if (next === 'manual') adoptOpenBranches();
+  if (next === 'manual') adoptOpenBranches(tree);
   mode = next;
   pauseOpenForSlug = null;
   persistMode();
@@ -2060,9 +2048,9 @@ function setMode(next: TocMode): void {
 }
 
 /** 手动展开 / 收起某一支 */
-function toggleBranch(slug: string): void {
+function toggleBranch(slug: string, tree: TocTree): void {
   if (mode !== 'manual') {
-    adoptOpenBranches();
+    adoptOpenBranches(tree);
     mode = 'manual';
     persistMode();
   }
@@ -2072,25 +2060,25 @@ function toggleBranch(slug: string): void {
 }
 
 /** 展开全部 / 收起全部 */
-function setAllOpen(open: boolean): void {
-  adoptOpenBranches();
+function setAllOpen(open: boolean, tree: TocTree): void {
   mode = 'manual';
   persistMode();
   manualOpen.clear();
 
   if (open) {
     pauseOpenForSlug = null;
-    for (const tree of trees) {
-      for (const slug of tree.getBranchSlugs()) manualOpen.add(slug);
-      break;
-    }
+    for (const slug of tree.getBranchSlugs()) manualOpen.add(slug);
   } else {
     // 收起全部：停在当前这一节期间不再自动展开，滚到下一节才恢复
-    const active = document.querySelector<HTMLElement>('.toc-node.is-active');
-    pauseOpenForSlug = active?.dataset.tocSlug ?? null;
+    pauseOpenForSlug = tree.activeSlug();
   }
 
   refreshAll();
+}
+
+function invalidateAllAnchors(): void {
+  for (const tree of trees) tree.invalidateAnchors();
+  onScroll();
 }
 
 function initToc(): void {
@@ -2122,23 +2110,32 @@ function initToc(): void {
   }
 
   window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', onScroll, { passive: true });
-  window.addEventListener('orientationchange', onScroll, { passive: true });
+  let viewportWidth = window.innerWidth;
+  const onResize = () => {
+    const width = window.innerWidth;
+    for (const tree of trees) tree.invalidateViewport(width !== viewportWidth);
+    viewportWidth = width;
+    onScroll();
+  };
+  window.addEventListener('resize', onResize, { passive: true });
+  window.addEventListener('orientationchange', onResize, { passive: true });
 
   // 正文里图片/字体加载完会改动标题位置 —— 拿正文的高度变化当信号，重算锚点
   let proseObserver: ResizeObserver | null = null;
   const prose = document.querySelector<HTMLElement>('.prose-blog');
   if (prose && typeof ResizeObserver !== 'undefined') {
-    proseObserver = new ResizeObserver(() => {
-      for (const tree of trees) tree.invalidateAnchors();
-    });
+    proseObserver = new ResizeObserver(invalidateAllAnchors);
     proseObserver.observe(prose);
+    const article = prose.closest('article');
+    if (article) proseObserver.observe(article);
+    const banner = document.querySelector<HTMLElement>('.banner');
+    if (banner) proseObserver.observe(banner);
   }
 
   cleanupListeners = () => {
     window.removeEventListener('scroll', onScroll);
-    window.removeEventListener('resize', onScroll);
-    window.removeEventListener('orientationchange', onScroll);
+    window.removeEventListener('resize', onResize);
+    window.removeEventListener('orientationchange', onResize);
     proseObserver?.disconnect();
     proseObserver = null;
   };

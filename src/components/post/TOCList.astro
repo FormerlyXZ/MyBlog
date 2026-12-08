@@ -8,8 +8,8 @@
  *   li.toc-node
  *     a.toc-link        ← 文字 + 圆点
  *     button.toc-caret  ← 有子项时右侧的小箭头（手动展开/收起）
- *     div.toc-branch    ← grid-template-rows 0fr/1fr 做展开动画
- *       div.toc-branch__inner  ← overflow:hidden，负责裁切
+ *     div.toc-branch    ← 随父节点展开或收起
+ *       div.toc-branch__inner
  *         ul …（下一层）
  *
  * 轨迹线（.toc-rail 那根 SVG）**不在这里画** —— 它是整棵树一根连续曲线，

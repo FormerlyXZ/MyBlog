@@ -167,7 +167,6 @@
 .toc-viewport {
   overflow: visible;
   padding-inline: 0;
-  transition: max-height var(--dur-base) var(--ease-soft);
 }
 
 
@@ -599,24 +598,11 @@
 
 
 .toc-branch {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.4s var(--ease-soft);
+  display: none;
 }
 
 .toc-node.is-open > .toc-branch {
-  grid-template-rows: 1fr;
-}
-
-.toc-branch__inner {
-  min-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity 0.26s var(--ease-soft) 0.04s;
-}
-
-.toc-node.is-open > .toc-branch > .toc-branch__inner {
-  opacity: 1;
+  display: block;
 }
 
 
@@ -871,7 +857,6 @@ a.toc-head__title:hover {
 .toc-float .toc-viewport {
   max-height: clamp(11rem, 36vh, 22rem);
 
-  transition: max-height 0.32s var(--ease-soft);
 }
 
 
@@ -1122,8 +1107,6 @@ html.toc-float-open .prose-blog.prose-blog :where(h2, h3, h4) {
 
 @media (prefers-reduced-motion: reduce) {
   .toc-foldable,
-  .toc-branch,
-  .toc-branch__inner,
   .toc-tool__icon,
   .toc-caret,
   .toc-caret svg,
