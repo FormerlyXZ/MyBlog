@@ -1,10 +1,12 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
+import { satteri } from '@astrojs/markdown-satteri';
 import sitemap from '@astrojs/sitemap';
 import icon from 'astro-icon';
 // 代码高亮主题：github-light / github-dark 的孪生版，注释是绿的
 // （为什么不直接在 CSS 里改，见 shiki-themes.mjs 顶部说明）
 import { light as codeThemeLight, dark as codeThemeDark } from './shiki-themes.mjs';
+import markdownPostImages from './scripts/markdown-post-images.mjs';
 
 // ============================================================
 //  【唯一需要改的地方】把下面换成你自己的域名
@@ -39,6 +41,7 @@ export default defineConfig({
   },
 
   markdown: {
+    processor: satteri({ hastPlugins: [markdownPostImages] }),
     // 代码高亮：一套浅色 + 一套深色，自动跟随主题切换
     // themes 传的是 shiki-themes.mjs 里的主题对象（shiki 自带的 github 主题改了个注释色）
     shikiConfig: {

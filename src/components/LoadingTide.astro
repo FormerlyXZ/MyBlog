@@ -24,7 +24,7 @@
  *   · 海面升降用 transform 平移整块海，不改变高度 —— 不引发重排
  *   · 天空/太阳的明暗只写 opacity，海水升降只写 transform，全部走合成层
  *
- * 显示逻辑（每次换页都播、超时兜底）在 scripts/loader.ts。
+ * 播放条件与超时兜底在 scripts/loader.ts。
  * 带 transition:persist：换页时这片海不会被替换，船和浪的状态能跨页延续。
  *
  * ?tide=4200 在地址栏可自动演示一遍；控制台 __tideDemo(4200) 随时重播。
@@ -220,12 +220,18 @@ const LETTER_RECTS = WORD_TEXT.split('').map((ch) => glyphRects(ch));
 const LETTER_STEP = GW + GAP; // 每个字母占的格数
 const WORD_W = WORD_TEXT.length * GW + (WORD_TEXT.length - 1) * GAP;
 const WORD_H = GH;
+
+interface Props {
+  showIntro?: boolean;
+}
+
+const { showIntro = true } = Astro.props;
 ---
 
 <div
   class="tide"
   data-tide
-  data-state="intro"
+  data-state={showIntro ? 'intro' : 'idle'}
   data-sea={SEA_DATA}
   transition:persist
 >

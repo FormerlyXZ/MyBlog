@@ -6,7 +6,7 @@
  *      也把整套动画演完再显示 —— 保证动画完整）
  *   ② 船的位置 = 真实进度；船的浮沉俯仰 = 脚下浪面的实时高度与斜率
  *
- * 一次完整的时间轴（约 2.7s，页面再快也一样）：
+ * 文章页直接显示正文。需要播放潮汐时，一次完整的时间轴（约 2.7s）：
  *   涨潮 400ms → 航行 900ms（页面慢就继续航行，最多再蹭 4s）→
  *   靠岸 320ms → 停 320ms（最后那格字亮起来，整行 LOADING 亮满）→ 退潮 650ms
  *   页面就绪事件只是「允许进入靠岸」的信号，不会把动画掐断。
@@ -582,7 +582,7 @@ function contentRise(): void {
   }
 }
 
-/* ---------------- 事件：一次换页（每次都播完整动画） ---------------- */
+/* ---------------- 事件：一次换页 ---------------- */
 
 function begin(ev: Event): void {
   const nav = ev as Event & { to?: URL };
@@ -592,6 +592,11 @@ function begin(ev: Event): void {
 
   cancelTimers();
   demoOn = false;
+  // 阅读页由 ClientRouter 在新正文可用时直接切换，避免遮罩继续挡住正文。
+  if (nav.to && /^\/posts\/.+/.test(nav.to.pathname)) {
+    if (state !== 'idle') finishToIdle();
+    return;
+  }
   readyScheduled = false;
   t0 = performance.now();
 
@@ -756,7 +761,7 @@ function init(): void {
   if (raw !== null) {
     const ms = Number.parseInt(raw, 10);
     demo(Number.isFinite(ms) && ms > 0 ? ms : 4200);
-  } else {
+  } else if (el.dataset.state === 'intro') {
     intro();
   }
 }

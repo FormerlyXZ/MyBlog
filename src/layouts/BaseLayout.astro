@@ -354,7 +354,7 @@ const hasSidebarSlot = Astro.slots.has('sidebar');
       带 transition:persist —— 换页时这块海不被替换，船和浪的状态能跨页延续。
       显示逻辑全在 scripts/loader.ts，平时整块沉在视口下方，完全不挡内容。
     -->
-    <LoadingTide />
+    <LoadingTide showIntro={type !== 'article'} />
 
     <!--
       站长入口显隐：只对站长显示「写文章 / 站点配置 / 统计 / 编辑本篇」。

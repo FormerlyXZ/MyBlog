@@ -83,16 +83,14 @@ function countLines(pre: HTMLElement): number {
  * shiki 把底色写成 --shiki-light-bg / --shiki-dark-bg（#fff / #24292e），
  * 明暗切换会换一套 —— 所以这里直接量，并在切主题时重新量。
  */
-function syncFade(fold: Fold): void {
-  const bg = getComputedStyle(fold.pre).backgroundColor;
+function syncFade(fold: Fold, bg = getComputedStyle(fold.pre).backgroundColor): void {
   if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') return;
   fold.fade.style.setProperty('--code-fold-bg', bg);
 }
 
 /** 按当前排版重新判断「要不要折」，并把高度写到 inline 上 */
-function refresh(fold: Fold): void {
+function refresh(fold: Fold, full = fold.body.scrollHeight): void {
   const { root, body, btn } = fold;
-  const full = body.scrollHeight;
   if (!full) return; // 还没排版出来（例如藏在收起的面板里）
 
   const foldable = full - FOLD_PX >= MIN_HIDDEN;
@@ -239,16 +237,20 @@ export function initCodeFolds(scope: ParentNode = document): void {
     (pre) => pre.closest('.prose-blog') && !pre.closest('.code-fold'),
   );
 
+  const added: Fold[] = [];
   for (const pre of pres) {
     const fold = wrap(pre);
     if (!fold) continue;
     folds.add(fold);
+    added.push(fold);
+  }
 
-    refresh(fold);
-    syncFade(fold);
-
-    // 第一帧先别上过渡：否则页面一打开，代码块会「唰」地折一下
-    requestAnimationFrame(() => fold.root.classList.add('is-ready'));
+  if (added.length) {
+    refreshBatch(added);
+    // 初始折叠即时落位，再启用后续手动开合的过渡。
+    requestAnimationFrame(() => {
+      for (const fold of added) fold.root.classList.add('is-ready');
+    });
   }
 }
 
@@ -262,16 +264,16 @@ function bindGlobal(): void {
     () => {
       if (!folds.size) return;
       clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => each(refresh), 160);
+      resizeTimer = window.setTimeout(() => refreshBatch(connectedFolds(), { fade: false }), 160);
     },
     { passive: true },
   );
 
   // 切主题会换代码底色，渐隐要跟着换
-  document.addEventListener('melodyxz:theme', () => each(syncFade));
+  document.addEventListener('melodyxz:theme', () => refreshBatch(connectedFolds(), { height: false }));
 
   // 字体加载完行高会变，重量一次
-  document.fonts?.ready.then(() => each(refresh));
+  document.fonts?.ready.then(() => refreshBatch(connectedFolds(), { fade: false }));
 }
 
 /**
@@ -280,19 +282,30 @@ function bindGlobal(): void {
  * 那边换完会调用它（不然折叠的可见高度还是按旧内容算的）。
  */
 export function refreshCodeFolds(): void {
-  each(refresh);
-  each(syncFade);
+  refreshBatch(connectedFolds());
+}
+
+/** 先读取整批尺寸与颜色，再写状态，避免每个代码块各自触发一次排版。 */
+function refreshBatch(batch: Fold[], { height = true, fade = true } = {}): void {
+  const measurements = batch.map((fold) => ({
+    fold,
+    full: height ? fold.body.scrollHeight : 0,
+    background: fade ? getComputedStyle(fold.pre).backgroundColor : '',
+  }));
+  for (const { fold, full, background } of measurements) {
+    if (height) refresh(fold, full);
+    if (fade) syncFade(fold, background);
+  }
 }
 
 /** 遍历还挂在文档上的折叠块（写作页预览每次重渲染都会换掉一批旧节点） */
-function each(fn: (fold: Fold) => void): void {
+function connectedFolds(): Fold[] {
+  const connected: Fold[] = [];
   for (const fold of folds) {
-    if (!fold.root.isConnected) {
-      folds.delete(fold);
-      continue;
-    }
-    fn(fold);
+    if (fold.root.isConnected) connected.push(fold);
+    else folds.delete(fold);
   }
+  return connected;
 }
 
 function teardown(): void {
