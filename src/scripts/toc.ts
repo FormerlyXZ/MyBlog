@@ -37,6 +37,8 @@ import { TocBranchMotion, type TocMotionFrame, type TocMotionRow } from './toc-m
 
 /** 判定线：视口顶部往下多少像素算「读到这里」 */
 const OFFSET = 140;
+/** 正文滚动超过这个速度时，目录直接跟到当前章节（px/ms）。 */
+const BRANCH_MOTION_SCROLL_LIMIT = 2.4;
 /** 箭头「几何中心」在 svg 里的坐标：箭头永远以这里为轴心旋转 */
 const ARROW_CX = 9;
 const ARROW_CY = 10.5;
@@ -2037,7 +2039,7 @@ function onScroll(): void {
     for (const tree of trees) tree.releasePanOffset();
 
     // 快速滑过一串标题时直接跟到当前章节，避免连续启动和取消开合动画。
-    const animateBranches = Math.abs(delta) < frameTime * 1.2;
+    const animateBranches = Math.abs(delta) < frameTime * BRANCH_MOTION_SCROLL_LIMIT;
     for (const tree of trees) tree.update(animateBranches);
   });
 }
