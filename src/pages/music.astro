@@ -2,7 +2,7 @@
 /**
  * 音乐页
  * ------------------------------------------------------------
- * 左边：一台唱机（黑胶 + 封面 + 唱臂），点碟片/按钮播放。
+ * 左边是唱机与播放控制，全屏时改用专辑封面。
  * 右边：播放列表与歌词两个视图，用一个滑动胶囊切换。
  *
  * 播放本身由全站单例 scripts/player.ts 负责 —— 和左下角迷你碟片
@@ -58,247 +58,257 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
         icon="material-symbols:album-outline"
       />
     ) : (
-      <div
-        class="mu-layout mu-glass"
-        data-music-page
-        data-playing="false"
-        data-mu-fsm="0"
-        style={stageStyle}
-      >
-        {/* 整块毛玻璃：封面模糊 → 取色薄纱 → 细颗粒，左右两栏共用一层底 */}
-        <div class="mu-glass__bg" aria-hidden="true">
-          <div class="mu-glass__cover" data-mu-bg="a" />
-          <div class="mu-glass__cover" data-mu-bg="b" />
-          <div class="mu-glass__veil" />
-          <div class="mu-glass__grain" />
-        </div>
-
-        {/* ============ 左：唱机 ============ */}
-        <section class="mu-stage" data-mu-stage aria-label="正在播放">
-          {/* 全屏播放：桌面把整块面板铺满屏幕；竖屏则进入三级歌词流程 */}
-          <button
-            type="button"
-            class="mu-fs"
-            data-mu-fs
-            title="全屏播放"
-            aria-label="全屏播放"
-            aria-pressed="false"
-          >
-            <Icon
-              name="material-symbols:fullscreen-rounded"
-              class="mu-fs__in h-[1.15rem] w-[1.15rem]"
-            />
-            <Icon
-              name="material-symbols:fullscreen-exit-rounded"
-              class="mu-fs__out h-[1.15rem] w-[1.15rem]"
-            />
-          </button>
-
-          <div class="tt">
-            <div class="tt__pulse" aria-hidden="true" />
-            <div class="tt__disc">
-              <div class="tt__spin" data-mu-spin>
-                <div class="tt__face" data-mu-face />
-                <div class="tt__face tt__face--preview" data-mu-face-preview />
-              </div>
-              <div class="tt__grooves" aria-hidden="true" />
-              <div class="tt__sheen" aria-hidden="true" />
-              <div class="tt__spindle" aria-hidden="true" />
-            </div>
-
-            <svg class="tt__arm" viewBox="0 0 130 250" aria-hidden="true">
-              <circle class="tt__arm-base" cx="100" cy="26" r="18" />
-              <circle class="tt__arm-pivot" cx="100" cy="26" r="7.5" />
-              <circle class="tt__arm-pivot-dot" cx="100" cy="26" r="2.6" />
-              <line class="tt__arm-bar" x1="100" y1="26" x2="38" y2="212" />
-              <line class="tt__arm-shine" x1="98" y1="24" x2="40" y2="206" />
-              <rect class="tt__arm-head" x="20" y="204" width="32" height="14" rx="6" transform="rotate(-16 36 211)" />
-              <circle class="tt__arm-needle" cx="28" cy="222" r="3.2" />
-            </svg>
+      <div class="mu-slot">
+        <div
+          class="mu-layout mu-glass"
+          data-music-page
+          data-playing="false"
+          data-mu-fsm="0"
+          data-mu-has-cover={firstSong?.cover ? '' : undefined}
+          style={stageStyle}
+        >
+          {/* 整块毛玻璃：封面模糊 → 取色薄纱 → 细颗粒，左右两栏共用一层底 */}
+          <div class="mu-glass__bg" aria-hidden="true">
+            <div class="mu-glass__cover" data-mu-bg="a" />
+            <div class="mu-glass__cover" data-mu-bg="b" />
+            <div class="mu-glass__veil" />
+            <div class="mu-glass__grain" />
           </div>
 
-          <!-- 律动：真实频谱插值成一条连续曲线，上下镜像 -->
-          <canvas class="mu-wave" data-mu-wave aria-hidden="true" />
-
-          {/* 竖屏全屏第一级：歌名上方 3 行歌词（跟大歌词同一套错峰滚动），点一下进全屏歌词 */}
-          <button
-            type="button"
-            class="mu-lyricbar is-empty"
-            data-mu-lyricbar
-            aria-label="展开全屏歌词"
-          >
-            <span class="mu-lyricbar__viewport" data-mu-lb-viewport>
-              <span class="mu-lyricbar__inner" data-mu-lb-inner />
-            </span>
-          </button>
-
-          <div class="mu-now">
-            <h2 class="mu-now__title" data-mu-title>{firstSong?.title ?? '挑一首歌开始'}</h2>
-            <p class="mu-now__artist">
-              <span data-mu-artist>{firstSong?.artist ?? ''}</span>
-              <span class="mu-chip" data-mu-album hidden />
-            </p>
-          </div>
-
-          {/* 进度 + 主控：竖屏全屏歌词里这一整块会被 ∨ 收起 / 打开（带动画） */}
-          <div class="mu-fs-ctl" data-mu-fs-ctl>
-            <div class="mu-progress" data-mu-progress>
-              <span class="mu-progress__time" data-mu-current>0:00</span>
-              <div class="mu-progress__track" data-mu-seek>
-                <div class="mu-progress__rail">
-                  <div class="mu-progress__fill" data-mu-fill />
-                </div>
-                <span class="mu-progress__knob" />
-              </div>
-              <span class="mu-progress__time mu-progress__time--end" data-mu-total>
-                {formatTime(firstSong?.duration ?? 0)}
-              </span>
-            </div>
-
-            <div class="mu-controls">
-              <button type="button" class="mu-icon-btn" data-mu-prev aria-label="上一首" title="上一首">
-                <Icon name="material-symbols:skip-previous-rounded" class="h-6 w-6" />
-              </button>
-
-              <button type="button" class="mu-play" data-mu-play aria-label="播放 / 暂停" title="播放 / 暂停">
-                <Icon name="material-symbols:play-arrow-rounded" class="mp-icon-play h-7 w-7" />
-                <Icon name="material-symbols:pause-rounded" class="mp-icon-pause h-7 w-7" />
-              </button>
-
-              <button type="button" class="mu-icon-btn" data-mu-next aria-label="下一首" title="下一首">
-                <Icon name="material-symbols:skip-next-rounded" class="h-6 w-6" />
-              </button>
-            </div>
-          </div>
-
-          <div class="mu-subcontrols">
-            <button type="button" class="mu-icon-btn" data-mu-mode title="播放模式" aria-label="播放模式">
-              <Icon name="material-symbols:repeat-rounded" class="mp-mode-icon mp-mode-list h-[1.15rem] w-[1.15rem]" />
-              <Icon name="material-symbols:repeat-one-rounded" class="mp-mode-icon mp-mode-one h-[1.15rem] w-[1.15rem]" />
-              <Icon name="material-symbols:shuffle-rounded" class="mp-mode-icon mp-mode-shuffle h-[1.15rem] w-[1.15rem]" />
-            </button>
-
-            <button type="button" class="mu-icon-btn" data-mu-mute aria-label="静音 / 取消静音" title="静音">
-              <Icon name="material-symbols:volume-up-rounded" class="mp-vol-on h-[1.15rem] w-[1.15rem]" />
-              <Icon name="material-symbols:volume-off-rounded" class="mp-vol-off h-[1.15rem] w-[1.15rem]" />
-            </button>
-
-            <div class="mu-volume">
-              <div class="mu-volume__track" data-mu-volume>
-                <div class="mu-volume__rail">
-                  <div class="mu-volume__fill" data-mu-volume-fill />
-                </div>
-              </div>
-            </div>
-
-            <button type="button" class="mu-icon-btn" data-mu-goto-lyrics aria-label="看歌词" title="看歌词">
-              <Icon name="material-symbols:lyrics-outline" class="h-[1.15rem] w-[1.15rem]" />
-            </button>
-          </div>
-
-          {/* 竖屏第二/三级之间的把手：∨ 收起进度和播放按钮 → 只剩歌词；∧ 收回来 */}
-          <button
-            type="button"
-            class="mu-fs-more"
-            data-mu-fs-more
-            title="只留歌词"
-            aria-label="只留歌词"
-          >
-            <Icon
-              name="material-symbols:keyboard-arrow-down-rounded"
-              class="mu-fs-more__down h-6 w-6"
-            />
-            <Icon
-              name="material-symbols:keyboard-arrow-up-rounded"
-              class="mu-fs-more__up h-6 w-6"
-            />
-          </button>
-        </section>
-
-        {/* ============ 右：播放列表 / 歌词 ============ */}
-        <section class="mu-side" data-mu-side aria-label="播放列表与歌词">
-          <div class="mu-tabs" data-mu-tabs role="tablist" aria-label="切换视图">
-            <span class="mu-tabs__pill" aria-hidden="true" />
+          {/* ============ 左：唱机 ============ */}
+          <section class="mu-stage" data-mu-stage aria-label="正在播放">
+            {/* 全屏播放与退出 */}
             <button
               type="button"
-              class="mu-tab is-active"
-              data-mu-tab="list"
-              role="tab"
-              aria-selected="true"
+              class="mu-fs"
+              data-mu-fs
+              title="全屏播放"
+              aria-label="全屏播放"
+              aria-pressed="false"
             >
-              <Icon name="material-symbols:playlist-play-rounded" class="h-4 w-4" />
-              <span>播放列表</span>
-              <span class="mu-tab__count" data-mu-count>{firstPlaylist?.songs.length ?? 0}</span>
-            </button>
-            <button
-              type="button"
-              class="mu-tab"
-              data-mu-tab="lyrics"
-              role="tab"
-              aria-selected="false"
-            >
-              <Icon name="material-symbols:lyrics-outline" class="h-4 w-4" />
-              <span>歌词</span>
-            </button>
-          </div>
-
-          <div class="mu-view" data-mu-view="list">
-            <div class="mu-playlists" data-mu-playlists />
-            <div class="mu-search">
               <Icon
-                name="material-symbols:search-rounded"
-                class="mu-search__icon h-4 w-4"
+                name="material-symbols:fullscreen-rounded"
+                class="mu-fs__in h-[1.15rem] w-[1.15rem]"
               />
-              <input
-                class="mu-search__input"
-                type="search"
-                data-mu-filter
-                placeholder="搜歌名 / 歌手 / 专辑"
-                autocomplete="off"
-                aria-label="搜索歌曲"
+              <Icon
+                name="material-symbols:fullscreen-exit-rounded"
+                class="mu-fs__out h-[1.15rem] w-[1.15rem]"
               />
-            </div>
-            <div class="mu-list" data-mu-list />
-          </div>
+            </button>
 
-          <div class="mu-view" data-mu-view="lyrics" hidden>
-            <div class="mu-lyrics" data-mu-lyrics>
-              <div class="mu-lyrics__viewport" data-mu-lyrics-viewport>
-                <div class="mu-lyrics__inner" data-mu-lyrics-inner />
+            <div class="mu-pages">
+              <div class="mu-player-page" data-mu-player-page>
+                <div class="tt">
+                  <div class="tt__pulse" aria-hidden="true" />
+                  <div class="tt__disc">
+                    <div class="tt__spin" data-mu-spin>
+                      <div class="tt__face" data-mu-face />
+                      <div class="tt__face tt__face--preview" data-mu-face-preview />
+                    </div>
+                    <div class="tt__grooves" aria-hidden="true" />
+                    <div class="tt__sheen" aria-hidden="true" />
+                    <div class="tt__spindle" aria-hidden="true" />
+                  </div>
+
+                  <svg class="tt__arm" viewBox="0 0 130 250" aria-hidden="true">
+                    <circle class="tt__arm-base" cx="100" cy="26" r="18" />
+                    <circle class="tt__arm-pivot" cx="100" cy="26" r="7.5" />
+                    <circle class="tt__arm-pivot-dot" cx="100" cy="26" r="2.6" />
+                    <line class="tt__arm-bar" x1="100" y1="26" x2="38" y2="212" />
+                    <line class="tt__arm-shine" x1="98" y1="24" x2="40" y2="206" />
+                    <rect class="tt__arm-head" x="20" y="204" width="32" height="14" rx="6" transform="rotate(-16 36 211)" />
+                    <circle class="tt__arm-needle" cx="28" cy="222" r="3.2" />
+                  </svg>
+                </div>
+
+                <div class="mu-cover" aria-hidden="true">
+                  <Icon name="material-symbols:album-outline" class="mu-cover__fallback" />
+                </div>
+
+                <div class="mu-now">
+                  <h2 class="mu-now__title" data-mu-title>{firstSong?.title ?? '挑一首歌开始'}</h2>
+                  <p class="mu-now__artist">
+                    <span data-mu-artist>{firstSong?.artist ?? ''}</span>
+                    <span class="mu-chip" data-mu-album hidden />
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  class="mu-lyricbar is-empty"
+                  data-mu-lyricbar
+                  data-empty-label="暂无歌词"
+                  aria-label="展开全屏歌词"
+                  aria-controls="mu-full-lyrics"
+                >
+                  <span class="mu-lyricbar__viewport" data-mu-lb-viewport aria-hidden="true">
+                    <span class="mu-lyricbar__inner" data-mu-lb-inner />
+                  </span>
+                </button>
               </div>
+              <section class="mu-full-lyrics" id="mu-full-lyrics" data-mu-full-lyrics inert aria-label="歌词">
+                <div class="mu-full-lyrics__head">
+                  <button type="button" class="mu-icon-btn" data-mu-lyrics-back title="返回播放页" aria-label="返回播放页">
+                    <Icon name="material-symbols:chevron-left-rounded" class="h-6 w-6" />
+                  </button>
+                  <h2 data-mu-lyrics-title>{firstSong?.title ?? '歌词'}</h2>
+                  <button type="button" class="mu-icon-btn" data-mu-fs-more title="隐藏播放控制" aria-label="隐藏播放控制" aria-controls="mu-playback-controls" aria-pressed="false">
+                    <Icon name="material-symbols:keyboard-arrow-down-rounded" class="mu-fs-more__down h-6 w-6" />
+                    <Icon name="material-symbols:keyboard-arrow-up-rounded" class="mu-fs-more__up h-6 w-6" />
+                  </button>
+                </div>
+              </section>
+            </div>
 
-              {/* 拖到某句之后浮在右侧的小按钮：点它才真正跳过去 */}
+            <div class="mu-fs-ctl" id="mu-playback-controls" data-mu-fs-ctl>
+              <div class="mu-fs-ctl__body" data-mu-fs-controls>
+                <div class="mu-progress" data-mu-progress>
+                  <span class="mu-progress__time" data-mu-current>0:00</span>
+                  <div class="mu-progress__track" data-mu-seek>
+                    <div class="mu-progress__rail">
+                      <div class="mu-progress__fill" data-mu-fill />
+                    </div>
+                    <span class="mu-progress__knob" />
+                  </div>
+                  <span class="mu-progress__time mu-progress__time--end" data-mu-total>
+                    {formatTime(firstSong?.duration ?? 0)}
+                  </span>
+                </div>
+
+                <div class="mu-controls">
+                  <button type="button" class="mu-icon-btn" data-mu-mode title="播放模式" aria-label="播放模式">
+                    <Icon name="material-symbols:repeat-rounded" class="mp-mode-icon mp-mode-list h-5 w-5" />
+                    <Icon name="material-symbols:repeat-one-rounded" class="mp-mode-icon mp-mode-one h-5 w-5" />
+                    <Icon name="material-symbols:shuffle-rounded" class="mp-mode-icon mp-mode-shuffle h-5 w-5" />
+                  </button>
+
+                  <button type="button" class="mu-icon-btn" data-mu-prev aria-label="上一首" title="上一首">
+                    <Icon name="material-symbols:skip-previous-rounded" class="h-6 w-6" />
+                  </button>
+
+                  <button type="button" class="mu-play" data-mu-play aria-label="播放 / 暂停" title="播放 / 暂停">
+                    <Icon name="material-symbols:play-arrow-rounded" class="mp-icon-play h-7 w-7" />
+                    <Icon name="material-symbols:pause-rounded" class="mp-icon-pause h-7 w-7" />
+                  </button>
+
+                  <button type="button" class="mu-icon-btn" data-mu-next aria-label="下一首" title="下一首">
+                    <Icon name="material-symbols:skip-next-rounded" class="h-6 w-6" />
+                  </button>
+
+                  <button type="button" class="mu-icon-btn" data-mu-queue aria-label="播放列表" title="播放列表" aria-haspopup="dialog" aria-controls="mu-queue" aria-expanded="false">
+                    <Icon name="material-symbols:queue-music-rounded" class="h-6 w-6" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mu-subcontrols">
+              <button type="button" class="mu-icon-btn" data-mu-mute aria-label="静音 / 取消静音" title="静音">
+                <Icon name="material-symbols:volume-up-rounded" class="mp-vol-on h-[1.15rem] w-[1.15rem]" />
+                <Icon name="material-symbols:volume-off-rounded" class="mp-vol-off h-[1.15rem] w-[1.15rem]" />
+              </button>
+
+              <div class="mu-volume">
+                <div class="mu-volume__track" data-mu-volume>
+                  <div class="mu-volume__rail">
+                    <div class="mu-volume__fill" data-mu-volume-fill />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* ============ 右：播放列表 / 歌词 ============ */}
+          <section class="mu-side" data-mu-side aria-label="播放列表与歌词">
+            <div class="mu-tabs" data-mu-tabs role="tablist" aria-label="切换视图">
+              <span class="mu-tabs__pill" aria-hidden="true" />
               <button
                 type="button"
-                class="mu-jump"
-                data-mu-jump
-                hidden
-                title="跳到这一句"
+                class="mu-tab is-active"
+                data-mu-tab="list"
+                role="tab"
+                aria-selected="true"
               >
-                <Icon name="material-symbols:play-arrow-rounded" class="h-4 w-4" />
-                <span data-mu-jump-label>跳到这句</span>
+                <Icon name="material-symbols:playlist-play-rounded" class="h-4 w-4" />
+                <span>播放列表</span>
+                <span class="mu-tab__count" data-mu-count>{firstPlaylist?.songs.length ?? 0}</span>
               </button>
+              <button
+                type="button"
+                class="mu-tab"
+                data-mu-tab="lyrics"
+                role="tab"
+                aria-selected="false"
+              >
+                <Icon name="material-symbols:lyrics-outline" class="h-4 w-4" />
+                <span>歌词</span>
+              </button>
+            </div>
 
-              <div class="mu-lyrics__tools">
-                <button type="button" class="mu-tool" data-mu-follow hidden title="回到正在唱的那句">
-                  <Icon name="material-symbols:my-location-outline" class="h-4 w-4" />
-                  <span>回到当前</span>
+            <div class="mu-view" data-mu-view="list">
+              <div class="mu-playlists" data-mu-playlists />
+              <div class="mu-search">
+                <Icon
+                  name="material-symbols:search-rounded"
+                  class="mu-search__icon h-4 w-4"
+                />
+                <input
+                  class="mu-search__input"
+                  type="search"
+                  data-mu-filter
+                  placeholder="搜歌名 / 歌手 / 专辑"
+                  autocomplete="off"
+                  aria-label="搜索歌曲"
+                />
+              </div>
+              <div class="mu-list" data-mu-list />
+            </div>
+
+            <div class="mu-view" data-mu-view="lyrics" hidden>
+              <div class="mu-lyrics" data-mu-lyrics>
+                <div class="mu-lyrics__viewport" data-mu-lyrics-viewport>
+                  <div class="mu-lyrics__inner" data-mu-lyrics-inner />
+                </div>
+
+                {/* 拖到某句之后浮在右侧的小按钮：点它才真正跳过去 */}
+                <button
+                  type="button"
+                  class="mu-jump"
+                  data-mu-jump
+                  hidden
+                  title="跳到这一句"
+                >
+                  <Icon name="material-symbols:play-arrow-rounded" class="h-4 w-4" />
+                  <span data-mu-jump-label>跳到这句</span>
                 </button>
-                <div class="mu-size">
-                  <button type="button" class="mu-tool mu-tool--icon" data-mu-size="-1" title="字小一点" aria-label="字小一点">
-                    <Icon name="material-symbols:text-decrease-rounded" class="h-4 w-4" />
+
+                <div class="mu-lyrics__tools">
+                  <button type="button" class="mu-tool" data-mu-follow hidden title="回到正在唱的那句">
+                    <Icon name="material-symbols:my-location-outline" class="h-4 w-4" />
+                    <span>回到当前</span>
                   </button>
-                  <button type="button" class="mu-tool mu-tool--icon" data-mu-size="1" title="字大一点" aria-label="字大一点">
-                    <Icon name="material-symbols:text-increase-rounded" class="h-4 w-4" />
-                  </button>
+                  <div class="mu-size">
+                    <button type="button" class="mu-tool mu-tool--icon" data-mu-size="-1" title="字小一点" aria-label="字小一点">
+                      <Icon name="material-symbols:text-decrease-rounded" class="h-4 w-4" />
+                    </button>
+                    <button type="button" class="mu-tool mu-tool--icon" data-mu-size="1" title="字大一点" aria-label="字大一点">
+                      <Icon name="material-symbols:text-increase-rounded" class="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* 横屏全屏时，歌名 / 进度 / 播放控制会被搬进这条底部控制条，鼠标不动就自动收起 */}
-        <div class="mu-dock" data-mu-dock />
+          <dialog class="mu-queue" id="mu-queue" data-mu-queue-dialog aria-labelledby="mu-queue-title">
+            <header class="mu-queue__head">
+              <h2 id="mu-queue-title">播放列表 <span data-mu-count>{firstPlaylist?.songs.length ?? 0}</span></h2>
+              <button type="button" class="mu-icon-btn" data-mu-queue-close aria-label="关闭播放列表" title="关闭播放列表" autofocus>
+                <Icon name="material-symbols:close-rounded" class="h-6 w-6" />
+              </button>
+            </header>
+          </dialog>
+        </div>
       </div>
     )
   }

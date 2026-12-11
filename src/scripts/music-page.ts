@@ -6,14 +6,13 @@
  *   ② 渲染播放列表（多歌单切换 + 搜索 + 悬停预览封面）
  *   ③ 解析并滚动歌词（时间轴跟随 + 拖拽跳转 + 点亮当前句）
  *   ④ 从封面里取色，喂给整块毛玻璃
- *   ⑤ 全屏播放（桌面铺满视口；竖屏走三级歌词）
+ *   ⑤ 全屏播放、歌词页与播放列表
  * ============================================================
  */
 
 import { onBeforeSwap, onPageLoad } from './pageload';
 import { applyCoverPalette } from './cover-palette';
 import { bindScrubber, clamp01 } from './scrub';
-import { mountWave, type WaveHandle } from './visualizer';
 import {
   cycleMode,
   formatTime,
@@ -61,7 +60,7 @@ let jumpLabel: HTMLElement | null = null;
 let followBtn: HTMLButtonElement | null = null;
 let bgLayers: Array<HTMLElement | null> = [null, null];
 
-/** 竖屏全屏第一级那条 3 行歌词预览（一列迷你歌词 + 自己的位移） */
+/** 全屏播放页那条 3 行歌词预览（一列迷你歌词 + 自己的位移） */
 let lyricBarEl: HTMLElement | null = null;
 let barViewport: HTMLElement | null = null;
 let barInner: HTMLElement | null = null;
@@ -72,10 +71,11 @@ let barShift = 0;
 type FsStage = 0 | 1 | 2 | 3;
 let fsStage: FsStage = 0;
 let fsPrevView: 'list' | 'lyrics' = 'list';
+let fsScroll: { x: number; y: number } | null = null;
+let sheet: HTMLDialogElement | null = null;
 
 let unsubscribe: (() => void) | null = null;
 let globalBound = false;
-let wave: WaveHandle | null = null;
 
 let currentView: 'list' | 'lyrics' = 'list';
 let activeFilter = '';
@@ -251,6 +251,7 @@ function crossfadeBackdrop(url: string): void {
 function renderCovers(song: PlayerSong | null, playlistCover?: string): void {
   if (!root) return;
   const url = song?.cover || playlistCover || '';
+  root.toggleAttribute('data-mu-has-cover', Boolean(url));
   if (url) root.style.setProperty('--cover', `url("${url}")`);
   else root.style.removeProperty('--cover');
 
@@ -302,7 +303,10 @@ function renderControls(state: PlayerSnapshot): void {
 
 function renderNowPlaying(state: PlayerSnapshot): void {
   const title = q<HTMLElement>('[data-mu-title]');
-  if (title) title.textContent = state.song?.title ?? '挑一首歌开始';
+  const songTitle = state.song?.title ?? '挑一首歌开始';
+  if (title) title.textContent = songTitle;
+  const lyricsTitle = q<HTMLElement>('[data-mu-lyrics-title]');
+  if (lyricsTitle) lyricsTitle.textContent = songTitle;
 
   const artist = q<HTMLElement>('[data-mu-artist]');
   if (artist) artist.textContent = state.song?.artist ?? '';
@@ -314,8 +318,9 @@ function renderNowPlaying(state: PlayerSnapshot): void {
     album.hidden = !value;
   }
 
-  const count = q<HTMLElement>('[data-mu-count]');
-  if (count) count.textContent = String(state.playlist?.songs.length ?? 0);
+  for (const count of root?.querySelectorAll('[data-mu-count]') ?? []) {
+    count.textContent = String(state.playlist?.songs.length ?? 0);
+  }
 
   stage?.classList.toggle('is-playing', state.playing);
   root?.classList.toggle('is-playing', state.playing);
@@ -366,7 +371,10 @@ function renderList(state: PlayerSnapshot): void {
   if (key === listKey) {
     // 只是换了当前播放的歌：更新高亮就行，别整块重画（避免打断悬停预览）
     for (const row of listEl.querySelectorAll<HTMLElement>('[data-song]')) {
-      row.classList.toggle('is-active', row.dataset.song === state.songId);
+      const active = row.dataset.song === state.songId;
+      row.classList.toggle('is-active', active);
+      if (active) row.setAttribute('aria-current', 'true');
+      else row.removeAttribute('aria-current');
     }
     return;
   }
@@ -385,20 +393,38 @@ function renderList(state: PlayerSnapshot): void {
         : '<svg class="h-4 w-4 text-base-content/30" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zm0 2.2a6.8 6.8 0 110 13.6 6.8 6.8 0 010-13.6zM12 9.4a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2z"/></svg>';
 
       return `
-        <button type="button" class="mu-song${active ? ' is-active' : ''}" data-song="${escapeAttr(song.id)}"${song.cover ? ` data-cover="${escapeAttr(song.cover)}"` : ''}>
+        <button type="button" class="mu-song${active ? ' is-active' : ''}" data-song="${escapeAttr(song.id)}"${active ? ' aria-current="true"' : ''}${song.cover ? ` data-cover="${escapeAttr(song.cover)}"` : ''}>
           <span class="mu-song__index">
             <span class="mu-song__num">${index + 1}</span>
-            <span class="mu-song__bars" aria-hidden="true"><span></span><span></span><span></span></span>
+            <svg class="mu-song__current" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
           </span>
           <span class="mu-song__cover">${cover}</span>
           <span class="mu-song__body">
-            <span class="mu-song__title">${escapeHtml(song.title)}</span>
+            <span class="mu-song__title" title="${escapeAttr(song.title)}"><span>${escapeHtml(song.title)}</span></span>
             <span class="mu-song__artist">${escapeHtml(song.artist)}</span>
           </span>
           <span class="mu-song__time">${song.duration ? formatTime(song.duration) : '--:--'}</span>
         </button>`;
     })
     .join('');
+  updateSongTitles();
+}
+
+const portraitPhone = () => window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
+const desktopPlayer = window.matchMedia('(min-width: 1024px)');
+
+function updateSongTitles(): void {
+  if (!listEl?.clientWidth || !portraitPhone()) return;
+  const titles = Array.from(listEl.querySelectorAll<HTMLElement>('.mu-song__title'));
+  const distances = titles.map((title) => (title.firstElementChild?.scrollWidth ?? 0) - title.clientWidth);
+  titles.forEach((title, index) => {
+    const distance = distances[index] ?? 0;
+    title.classList.toggle('is-overflowing', distance > 1);
+    if (distance > 1) {
+      title.style.setProperty('--title-shift', `${-distance}px`);
+      title.style.setProperty('--title-duration', `${Math.max(2.2, distance / 32 + 1)}s`);
+    }
+  });
 }
 
 /* ---------------- 歌词 ---------------- */
@@ -690,7 +716,7 @@ function syncActive(time: number, mode: MoveMode = 'auto'): void {
   if (active !== lyricActive) setActive(active, mode);
 }
 
-/* ---- 竖屏全屏第一级：歌名上方的那 3 行歌词 ----
+/* ---- 全屏播放页：歌名下方的那 3 行歌词 ----
    它其实就是一列迷你歌词：整首词都渲染进一个 3 行高的视口，
    换句时容器一次性挪到位、每一行再按错峰归零 —— 跟大歌词同一套手感。 */
 
@@ -898,7 +924,7 @@ function bindLyricsDrag(): void {
 
   viewport.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    // 先记起点：走够 DRAG_START 才算拖（点一下什么也不做）
+    // 先记起点，走够 DRAG_START 才算拖。
     dragArmed = true;
     dragActive = false;
     dragPointer = event.pointerId;
@@ -941,11 +967,10 @@ function bindLyricsDrag(): void {
   const finish = (event: PointerEvent): void => {
     if (event.pointerId !== dragPointer) return;
 
-    // 触屏点一下常常带几像素的滑动：位移小、时间短就还是「点」，
-    // 不然竖屏全屏歌词里想点一下回到第一级，手一抖就变成拖拽，怎么点都回不去。
+    // 允许轻触带一点位移，排除横划以及浏览器取消的手势。
     const travel = Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY);
     const quick = performance.now() - dragStartAt < TAP_MS;
-    const isTap = !dragActive || (quick && travel < TAP_SLOP);
+    const isTap = event.type === 'pointerup' && travel < TAP_SLOP && (!dragActive || quick);
 
     const wasDrag = dragActive;
     dragArmed = false;
@@ -965,11 +990,11 @@ function bindLyricsDrag(): void {
         }
         realign(true);
       }
-      // 竖屏全屏歌词里点一下歌词（没有拖动）→ 收回第一级，这就是「退出全屏歌词」
-      if (fsStage === 2) setFsStage(1);
+      if (fsStage === 2) leaveLyricsFullscreen();
       return;
     }
 
+    if (!wasDrag) return;
     for (const el of lyricsInner?.querySelectorAll<HTMLElement>('.is-hover') ?? []) {
       el.classList.remove('is-hover');
     }
@@ -1038,7 +1063,7 @@ function renderLyrics(song: PlayerSong | null): void {
   renderLyricBar();
 }
 
-/** 现在有没有「活着的歌词」需要逐帧盯时间轴：右侧歌词视图，或竖屏全屏第一级的预览条 */
+/** 现在有没有「活着的歌词」需要逐帧盯时间轴：右侧歌词视图，或全屏播放页的预览条 */
 function lyricsLive(): boolean {
   return currentView === 'lyrics' || fsStage === 1;
 }
@@ -1121,7 +1146,7 @@ function switchView(view: 'list' | 'lyrics'): void {
   }
 
   for (const panel of root?.querySelectorAll<HTMLElement>('[data-mu-view]') ?? []) {
-    panel.hidden = panel.dataset.muView !== view;
+    panel.hidden = fsStage === 0 && panel.dataset.muView !== view;
   }
 
   if (view === 'lyrics') {
@@ -1131,109 +1156,12 @@ function switchView(view: 'list' | 'lyrics'): void {
       syncActive(getState().currentTime);
     });
   }
+  if (view === 'list') updateSongTitles();
 
   syncFrameLoop();
 }
 
 /* ---------------- 全屏 ---------------- */
-
-/** 竖屏（窄屏）：全屏走三级歌词，不去请求浏览器原生全屏 */
-function narrowScreen(): boolean {
-  return window.matchMedia('(max-width: 1023.98px)').matches;
-}
-
-/** 宽屏：左右两栏都在，全屏时把控制搬到底部那条 */
-function wideScreen(): boolean {
-  return window.matchMedia('(min-width: 1024px)').matches;
-}
-
-/* ---- 底部控制条：把唱机里的几块搬进 .mu-dock ---- */
-
-interface DockEntry {
-  el: HTMLElement;
-  /** 原来待着的父节点（.mu-progress 现在住在 .mu-fs-ctl 里，不一定是 stage） */
-  parent: Element | null;
-  /** 原来的前一个兄弟：搬回去时插在它后面（比记 nextSibling 稳，不受文本节点影响） */
-  prev: Element | null;
-}
-
-let dockEl: HTMLElement | null = null;
-let dockEntries: DockEntry[] = [];
-let dockHover = false;
-let dockTimer = 0;
-let lastDockMove = 0;
-const DOCK_HOLD = 2600;
-
-/** 鼠标不动就沉下去 */
-function armDockTimer(): void {
-  window.clearTimeout(dockTimer);
-  dockTimer = window.setTimeout(() => {
-    if (!dockEl || !isMounted() || dockHover) return;
-    // 键盘焦点还在控制条里就别收，不然会「用着用着消失」
-    if (dockEl.contains(document.activeElement)) return;
-    dockEl.classList.add('is-hidden');
-  }, DOCK_HOLD);
-}
-
-function showDock(): void {
-  if (!dockEl || !dockEl.classList.contains('is-docked')) return;
-  dockEl.classList.remove('is-hidden');
-  armDockTimer();
-}
-
-/**
- * 把歌名 / 进度 / 主控 / 次控搬进 / 搬出底部控制条。
- *
- * 搬移节点而不是复制一份：所有监听、渲染函数、拖拽绑定都是按节点走的，
- * 复制就必须再绑一遍，还容易两份状态不同步。
- */
-function dockControls(want: boolean): void {
-  if (!dockEl || !root) return;
-
-  if (want) {
-    if (dockEntries.length) return;
-    const nodes = [
-      q<HTMLElement>('.mu-now'),
-      q<HTMLElement>('.mu-progress'),
-      q<HTMLElement>('.mu-controls'),
-      q<HTMLElement>('.mu-subcontrols'),
-    ].filter((el): el is HTMLElement => Boolean(el));
-    if (!nodes.length) return;
-
-    dockEntries = nodes.map((el) => ({
-      el,
-      parent: el.parentElement,
-      prev: el.previousElementSibling,
-    }));
-    for (const entry of dockEntries) dockEl.appendChild(entry.el);
-    dockEl.classList.add('is-docked');
-    dockEl.classList.remove('is-hidden');
-    armDockTimer();
-    return;
-  }
-
-  if (!dockEntries.length) return;
-
-  // 按原顺序插回各自的父节点：每一项的前一个兄弟此刻都已经回到位了
-  for (const entry of dockEntries) {
-    const parent = entry.parent?.isConnected ? entry.parent : stage;
-    if (!parent) continue;
-    if (entry.prev?.isConnected && entry.prev.parentElement === parent) {
-      parent.insertBefore(entry.el, entry.prev.nextSibling);
-    } else {
-      parent.insertBefore(entry.el, parent.firstChild);
-    }
-  }
-
-  dockEntries = [];
-  dockEl.classList.remove('is-docked', 'is-hidden');
-  window.clearTimeout(dockTimer);
-}
-
-/** 全屏 + 宽屏才需要底部控制条；转屏 / 改窗口宽度时跟着调整 */
-function syncDock(): void {
-  dockControls(fsStage > 0 && wideScreen());
-}
 
 async function requestNativeFullscreen(): Promise<void> {
   const el = root as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
@@ -1241,6 +1169,9 @@ async function requestNativeFullscreen(): Promise<void> {
   try {
     if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
     else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+    if (document.fullscreenElement === el && (root !== el || fsStage === 0)) {
+      await releaseNativeFullscreen();
+    }
   } catch {
     /* 不支持 / 被拒绝都没关系：position: fixed 已经把面板铺满了 */
   }
@@ -1255,71 +1186,143 @@ async function releaseNativeFullscreen(): Promise<void> {
   }
 }
 
-function renderFsShell(): void {
+function layoutFullscreenControls(desktop: boolean): void {
+  const dock = q('[data-mu-fs-controls]');
+  const playerPage = q('[data-mu-player-page]');
+  const now = q('.mu-now');
+  const volume = q('.mu-subcontrols');
+  const controls = q('.mu-controls');
+  const mode = q('[data-mu-mode]');
+  const queue = q('[data-mu-queue]');
+  if (!dock || !playerPage || !now || !volume || !controls || !mode || !queue) return;
+  if (desktop === (now.parentElement === dock)) return;
+
+  if (desktop) {
+    dock.prepend(now);
+    dock.append(volume);
+    volume.prepend(mode);
+    volume.append(queue);
+  } else {
+    playerPage.insertBefore(now, lyricBarEl);
+    stage?.append(volume);
+    controls.prepend(mode);
+    controls.append(queue);
+  }
+}
+
+function setFsStage(next: FsStage): void {
+  if (!root) return;
+  const desktop = next > 0 && desktopPlayer.matches;
+  if (desktop) next = 1;
+  fsStage = next;
+  root.dataset.muFsm = String(next);
+  const on = next > 0;
+  const showingLyrics = desktop || next >= 2;
   const btn = q<HTMLElement>('[data-mu-fs]');
   if (btn) {
-    const on = fsStage > 0;
     btn.classList.toggle('is-on', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     const label = on ? '退出全屏' : '全屏播放';
     btn.title = label;
     btn.setAttribute('aria-label', label);
   }
-  document.documentElement.classList.toggle('mu-fs-lock', fsStage > 0);
-  document.body.classList.toggle('mu-fs-open', fsStage > 0);
-  syncFrameLoop();
-}
+  layoutFullscreenControls(desktop);
+  q('[data-mu-player-page]')?.toggleAttribute('inert', next >= 2);
+  q('[data-mu-full-lyrics]')?.toggleAttribute('inert', !showingLyrics);
+  q('[data-mu-fs-ctl]')?.toggleAttribute('inert', next === 3);
+  const more = q<HTMLButtonElement>('[data-mu-fs-more]');
+  if (more) {
+    const label = next === 3 ? '显示播放控制' : '隐藏播放控制';
+    more.title = label;
+    more.setAttribute('aria-label', label);
+    more.setAttribute('aria-pressed', String(next === 3));
+  }
+  document.documentElement.classList.toggle('mu-fs-lock', on);
+  document.body.classList.toggle('mu-fs-open', on);
 
-function setFsStage(next: FsStage): void {
-  if (!root || fsStage === next) return;
-
-  fsStage = next;
-  root.dataset.muFsm = String(next);
-  renderFsShell();
-  syncDock();
-
-  // 进到歌词级：右栏要切到歌词，而且布局整个变了，得重新对中
-  if (next >= 2) {
-    if (currentView !== 'lyrics') switchView('lyrics');
+  if (on) {
     requestAnimationFrame(() => {
-      if (!isMounted()) return;
+      if (!isMounted() || fsStage === 0) return;
+      if (fsStage === 1 && !desktopPlayer.matches) {
+        syncLyricBar(false);
+        return;
+      }
       realign(false);
       syncActive(getState().currentTime);
     });
-  } else if (next === 1) {
-    // 3 行歌词刚显示出来，这一帧才量得到高度
-    requestAnimationFrame(() => {
-      if (isMounted()) syncLyricBar(false);
-    });
   }
+  syncFrameLoop();
 }
 
 function enterFullscreen(): void {
   if (!root || fsStage > 0) return;
+  const slot = root.parentElement;
+  if (slot) slot.style.minHeight = `${slot.getBoundingClientRect().height}px`;
+  fsScroll = { x: window.scrollX, y: window.scrollY };
   fsPrevView = currentView;
   setFsStage(1);
-  // 桌面 / 横屏：真的把浏览器也切进全屏；手机竖屏只铺满视口就够了
-  if (!narrowScreen()) void requestNativeFullscreen();
+  const list = q('[data-mu-view="list"]');
+  const lyrics = q('[data-mu-view="lyrics"]');
+  if (list) sheet?.append(list);
+  if (lyrics) q('[data-mu-full-lyrics]')?.append(lyrics);
+  switchView('lyrics');
+  if (desktopPlayer.matches) void requestNativeFullscreen();
 }
 
-function exitFullscreen(options: { fromNative?: boolean } = {}): void {
-  if (fsStage === 0) return;
+async function exitFullscreen(fromNative = false): Promise<void> {
+  if (!root || fsStage === 0) return;
+  const player = root;
+  const scroll = fsScroll;
+  fsScroll = null;
+  sheet?.close();
+  const side = q('[data-mu-side]');
+  const list = q('[data-mu-view="list"]');
+  const lyrics = q('[data-mu-view="lyrics"]');
+  if (list && lyrics) side?.append(list, lyrics);
   setFsStage(0);
-  if (!options.fromNative) void releaseNativeFullscreen();
   switchView(fsPrevView);
+  player.parentElement?.style.removeProperty('min-height');
+  q<HTMLElement>('[data-mu-fs]')?.focus({ preventScroll: true });
+  if (scroll) window.scrollTo({ left: scroll.x, top: scroll.y, behavior: 'instant' });
+  if (!fromNative && document.fullscreenElement === player) await releaseNativeFullscreen();
+  if (!scroll) return;
+  requestAnimationFrame(() => {
+    if (root === player && isMounted() && fsStage === 0) {
+      window.scrollTo({ left: scroll.x, top: scroll.y, behavior: 'instant' });
+    }
+  });
 }
 
-/** 竖屏第二级 ↔ 第三级：∨ 把进度和播放按钮收起来，∧ 收回来 */
+/** 在全屏歌词中切换播放控制的显示状态。 */
 function toggleLyricsFullscreen(): void {
-  if (!narrowScreen()) return;
   if (fsStage === 2) setFsStage(3);
   else if (fsStage === 3) setFsStage(2);
 }
 
-/** 竖屏第一级：点歌名上方那 3 行歌词 → 全屏歌词 */
+/** 从歌词预览进入全屏歌词。 */
 function openLyricsFullscreen(): void {
-  if (!narrowScreen()) return;
-  if (fsStage === 1) setFsStage(2);
+  if (fsStage !== 1 || desktopPlayer.matches) return;
+  setFsStage(2);
+  q<HTMLElement>('[data-mu-lyrics-back]')?.focus({ preventScroll: true });
+}
+
+function leaveLyricsFullscreen(): void {
+  setFsStage(1);
+  lyricBarEl?.focus({ preventScroll: true });
+}
+
+function openPlaylist(): void {
+  if (fsStage === 0) {
+    switchView('list');
+    q('[data-mu-side]')?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return;
+  }
+  if (!sheet || sheet.open) return;
+  sheet.showModal();
+  q('[data-mu-queue]')?.setAttribute('aria-expanded', 'true');
+  updateSongTitles();
+  const current = listEl?.querySelector<HTMLElement>('[aria-current]');
+  if (current && listEl) listEl.scrollTo({ top: current.offsetTop, behavior: 'instant' });
 }
 
 /* ---------------- 总渲染 ---------------- */
@@ -1359,7 +1362,7 @@ function bind(): void {
   lyricBarEl = q<HTMLElement>('[data-mu-lyricbar]');
   barViewport = q<HTMLElement>('[data-mu-lb-viewport]');
   barInner = q<HTMLElement>('[data-mu-lb-inner]');
-  dockEl = q<HTMLElement>('[data-mu-dock]');
+  sheet = q<HTMLDialogElement>('[data-mu-queue-dialog]');
   bgLayers = [
     q<HTMLElement>('[data-mu-bg="a"]'),
     q<HTMLElement>('[data-mu-bg="b"]'),
@@ -1372,49 +1375,29 @@ function bind(): void {
   q<HTMLElement>('[data-mu-mode]')?.addEventListener('click', () => cycleMode());
   q<HTMLElement>('[data-mu-mute]')?.addEventListener('click', () => toggleMute());
 
-  /* 唱片本身不接点击：以前点一下唱片就播放 / 暂停，手滑蹭到会莫名断歌。
-     播放暂停只认正下方那颗播放键（全屏时是底部控制条那颗）。 */
+  q<HTMLElement>('[data-mu-fs]')?.addEventListener('click', () => {
+    if (fsStage > 0) void exitFullscreen();
+    else enterFullscreen();
+  });
+  lyricBarEl?.addEventListener('click', openLyricsFullscreen);
+  q('[data-mu-lyrics-back]')?.addEventListener('click', leaveLyricsFullscreen);
+  q('[data-mu-fs-more]')?.addEventListener('click', toggleLyricsFullscreen);
+  q('[data-mu-queue]')?.addEventListener('click', openPlaylist);
+  q('[data-mu-queue-close]')?.addEventListener('click', () => sheet?.close());
+  sheet?.addEventListener('click', (event) => {
+    if (event.target !== sheet || !sheet) return;
+    const { top, left, right, bottom } = sheet.getBoundingClientRect();
+    if (event.clientY < top || event.clientY > bottom || event.clientX < left || event.clientX > right) sheet.close();
+  });
+  sheet?.addEventListener('close', () => {
+    if (!sheet?.open) q('[data-mu-queue]')?.setAttribute('aria-expanded', 'false');
+  });
 
   /* 标签切换 */
   for (const tab of root.querySelectorAll<HTMLElement>('[data-mu-tab]')) {
     tab.addEventListener('click', () => {
       const view = tab.dataset.muTab === 'lyrics' ? 'lyrics' : 'list';
       switchView(view);
-    });
-  }
-
-  q<HTMLElement>('[data-mu-goto-lyrics]')?.addEventListener('click', () => switchView('lyrics'));
-
-  /* 全屏：左上角按钮 / 竖屏那条 3 行歌词 / 控制上方的 ∨ */
-  q<HTMLElement>('[data-mu-fs]')?.addEventListener('click', () => {
-    if (fsStage > 0) exitFullscreen();
-    else enterFullscreen();
-  });
-  lyricBarEl?.addEventListener('click', openLyricsFullscreen);
-  q<HTMLElement>('[data-mu-fs-more]')?.addEventListener('click', toggleLyricsFullscreen);
-
-  /* 底部控制条：鼠标一动就浮上来，停在上面不算「不动」 */
-  dockEl?.addEventListener('pointerenter', () => {
-    dockHover = true;
-    showDock();
-  });
-  dockEl?.addEventListener('pointerleave', () => {
-    dockHover = false;
-    showDock();
-  });
-  /* 注意：document 级的那两个监听（鼠标一动叫出控制条 / 点别处收回跟随）
-     放在下面 globalBound 里只绑一次 —— 每次进音乐页都绑一遍会越积越多。 */
-
-  /* 律动：唱机下方那条连续曲线 */
-  wave?.destroy();
-  const waveCanvas = q<HTMLCanvasElement>('[data-mu-wave]');
-  if (waveCanvas) {
-    wave = mountWave(waveCanvas, {
-      points: 48,
-      amplitude: 0.46,
-      layers: 2,
-      idle: 0.1,
-      lineWidth: 1.6,
     });
   }
 
@@ -1519,10 +1502,7 @@ function bind(): void {
   /* 窗口尺寸变了，行高跟着变，重新对一次中 */
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
-    // 手机横过来 / 平板变宽：竖屏那两级歌词布局没意义了，退回第一级
-    if (fsStage >= 2 && !narrowScreen()) setFsStage(1);
-    // 跨过 1024 这条线：底部控制条该出现 / 该收回去
-    syncDock();
+    updateSongTitles();
     if (fsStage === 1) syncLyricBar(false);
     if (currentView !== 'lyrics') return;
     window.clearTimeout(resizeTimer);
@@ -1550,15 +1530,24 @@ function bind(): void {
   if (!globalBound) {
     globalBound = true;
 
+    desktopPlayer.addEventListener('change', () => {
+      if (isMounted() && fsStage > 0) setFsStage(fsStage);
+    });
+
     document.addEventListener('keydown', (event) => {
       if (!isMounted()) return;
+      if (sheet?.open) return;
+
+      if (event.key === 'Escape' && fsStage > 0) {
+        event.preventDefault();
+        if (fsStage >= 2) leaveLyricsFullscreen();
+        else void exitFullscreen();
+        return;
+      }
 
       const target = event.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-
-      // 敲键盘也算「你在用它」，把底部控制条叫出来
-      showDock();
 
       if (event.code === 'Space') {
         if (target?.closest('button, a')) return; // 按钮自己会处理
@@ -1574,31 +1563,14 @@ function bind(): void {
         seek(Math.max((state.currentTime || 0) - 5, 0));
       } else if (event.key.toLowerCase() === 'm') {
         toggleMute();
-      } else if (event.key === 'Escape' && fsStage > 0) {
-        exitFullscreen();
       }
     });
 
     /* 用户按 Esc / 系统手势退出原生全屏时，面板也要跟着回到正常页面 */
     document.addEventListener('fullscreenchange', () => {
       if (!isMounted()) return;
-      if (!document.fullscreenElement && fsStage > 0) exitFullscreen({ fromNative: true });
+      if (!document.fullscreenElement && fsStage > 0) void exitFullscreen(true);
     });
-
-    /* 鼠标一动就把全屏底部那条控制条叫出来（停在那儿不算「不动」） */
-    document.addEventListener(
-      'pointermove',
-      () => {
-        if (!dockEl || !dockEl.classList.contains('is-docked')) return;
-        const now = performance.now();
-        // 每帧都清一次定时器太浪费，60ms 一次足够
-        if (now - lastDockMove < 60) return;
-        lastDockMove = now;
-        showDock();
-      },
-      { passive: true },
-    );
-    document.addEventListener('pointerdown', showDock, { passive: true });
 
     /* 手动拖过歌词之后，点到歌词区以外就收回跟随（不用等计时器） */
     document.addEventListener('pointerdown', (event) => {
@@ -1613,6 +1585,7 @@ function bind(): void {
 
   if (document.fonts?.ready) {
     void document.fonts.ready.then(() => {
+      updateSongTitles();
       if (currentView === 'lyrics') realign(false);
       if (fsStage === 1) syncLyricBar(false);
     });
@@ -1631,8 +1604,6 @@ function init(): void {
   // 换页回来时全屏状态应该是干净的（模块状态跨页面存活，这里显式复位）
   fsStage = 0;
   el.dataset.muFsm = '0';
-  dockEntries = [];
-  window.clearTimeout(dockTimer);
   stopGlides();
   /* 拖拽 / 拖进度条的状态也不能跨页残留：要是拖到一半换页了，
      scrubbing / dragActive 会一直停在 true，回来之后歌词就再也不跟着走了 */
@@ -1691,16 +1662,14 @@ onBeforeSwap(() => {
   unsubscribe = null;
   stopFrameLoop();
   stopGlides();
-  wave?.destroy();
-  wave = null;
   // 全屏 / 滚动锁不能带到下一个页面
   fsStage = 0;
-  dockEntries = [];
-  window.clearTimeout(dockTimer);
-  dockEl = null;
+  fsScroll = null;
+  sheet?.close();
+  sheet = null;
   document.documentElement.classList.remove('mu-fs-lock');
   document.body.classList.remove('mu-fs-open');
-  void releaseNativeFullscreen();
+  if (root && document.fullscreenElement === root) void releaseNativeFullscreen();
 });
 
 onPageLoad(init);
