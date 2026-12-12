@@ -147,6 +147,7 @@ interface Cell {
   baseW: number;
   /** 上一次写进 style 的高度，没变就不重复写（减少样式失效） */
   boxH: number;
+  scale: number;
   /** 上一次写进 style 的位置：用来判断这一张是不是「一次要走很远」 */
   px: number;
   py: number;
@@ -616,6 +617,7 @@ class Wall {
         idle: { x: 0, y: 0, w: 0, h: 0 },
         baseW: 232,
         boxH: 0,
+        scale: 0,
         px: 0,
         py: 0,
         dartTimer: 0,
@@ -781,6 +783,8 @@ class Wall {
    * 只在宽度真的变了的时候重排（写高度也会触发回调，靠宽度比较挡掉）。
    */
   private widthObserver: ResizeObserver | null = null;
+  private nearCells = new Set<Element>();
+  private nearObserver: IntersectionObserver | null = null;
   /** 滚动模式里自己那段滚动动画的帧句柄（0 = 没在滚） */
   private scrollAnim = 0;
 
@@ -975,16 +979,11 @@ class Wall {
     const spans = this.occ[col];
     if (!spans) return Math.max(0, from);
     let y = Math.max(0, from);
-    for (let guard = 0; guard < 500; guard += 1) {
-      let hit: Span | null = null;
-      for (const span of spans) {
-        if (span[1] <= y - gaps) continue; // 完全在上面
-        if (span[0] >= y + h + gaps) break; // 已经完全在下面（区间有序）
-        hit = span;
-        break;
-      }
-      if (!hit) return y;
-      y = hit[1] + gaps;
+    // 占用段有序且互不重叠，越过一段后无需从列顶重新扫描。
+    for (const span of spans) {
+      if (span[1] <= y - gaps) continue;
+      if (span[0] >= y + h + gaps) break;
+      y = span[1] + gaps;
     }
     return y;
   }
@@ -1002,15 +1001,29 @@ class Wall {
 
   /* ---------------- 排版 ---------------- */
 
-  private layout(options: { instant?: boolean; dart?: boolean } = {}): void {
-    this.measure();
-    this.computeGrid();
-    this.refreshHeights();
-    this.setBase();
+  private idleBottom = 0;
+
+  private layout(options: { instant?: boolean; dart?: boolean; focusOnly?: boolean } = {}): void {
+    const { cols, colW } = this;
+    if (!options.focusOnly || this.vh !== window.innerHeight || this.vw !== this.view.clientWidth) {
+      this.measure();
+      this.computeGrid();
+    }
+    // 仅聚焦切换可以复用快照。筛选、排序、缩放和初始化一律重建。
+    if (!options.focusOnly || cols !== this.cols || colW !== this.colW) {
+      this.refreshHeights();
+      this.setBase();
+      this.packGrid(null, null, 0);
+      this.idleBottom = this.boardBottom;
+      for (const cell of this.cells) {
+        if (cell.visible) cell.idle = { ...cell.rect };
+      }
+    }
     if (this.focusId) this.packFocus();
     else this.packIdle();
     this.paint(options.instant === true, options.dart !== false);
     this.updateBoard();
+    if (!options.focusOnly) this.updateCurtain();
     // 调试用：一行就能看出这次的网格参数（排查「列数自己会变」这类问题时救命）
     this.root.dataset.galGrid =
       `${this.vw}x${this.vh} mode=${this.mode} colW=${Math.round(this.colW * 10) / 10} ` +
@@ -1018,6 +1031,10 @@ class Wall {
       `board=${Math.round(this.boardW)}x${Math.round(this.boardH)} line=${Math.round(this.boardBottom)}`;
     this.dim.classList.toggle('is-on', this.focusId !== null);
     this.root.classList.toggle('gal-focus', this.focusId !== null);
+    for (const el of this.nearCells) {
+      el.classList.remove('is-dim-static');
+      el.classList.toggle('is-dimmed', this.focusId !== null);
+    }
     this.checkInvariants();
   }
 
@@ -1043,7 +1060,10 @@ class Wall {
     this.heroInfo = null;
     // 调试属性要清掉：留着上一张的 band 会让外部校验脚本以为还在放大态
     delete this.root.dataset.galFocus;
-    this.packGrid(null, null, 0);
+    this.boardBottom = this.idleBottom;
+    for (const cell of this.cells) {
+      if (cell.visible) cell.rect = cell.idle;
+    }
   }
 
   /**
@@ -1428,14 +1448,10 @@ class Wall {
       return;
     }
 
-    // ① 基准版面：就是 idle 里那些位置，顺便把它拍成快照（sticky 重排要用）
-    this.packGrid(null, null, 0);
-    for (const cell of this.cells) {
-      if (cell.visible) cell.idle = { ...cell.rect };
-    }
+    // ① 基准版面使用最近一次完整排版保存的快照。
     this.focusRect = null;
-    const idle = { ...hero.rect };
-    const idleLine = this.boardBottom;
+    const idle = hero.idle;
+    const idleLine = this.idleBottom;
 
     // ② 放大照的矩形
     let info = this.heroLayout(hero, idle, idleLine);
@@ -1551,9 +1567,13 @@ class Wall {
     const gap = this.gap;
 
     /** 试一个上沿：重排一遍，量每列末张要改多少（0 = 正好接住，1 = 刚好用光余量） */
+    let packed = current;
     const probe = (top: number) => {
-      const info = this.heroLayout(hero, idle, idleLine, top);
-      this.packGrid(info.barrier, hero, info.rect.y + info.rect.h);
+      const info = top === current.rect.y ? current : this.heroLayout(hero, idle, idleLine, top);
+      if (info.rect.y !== packed.rect.y) {
+        this.packGrid(info.barrier, hero, info.rect.y + info.rect.h);
+        packed = info;
+      }
       const tails = this.bandTails(info.barrier, hero);
       let cost = 0;
       for (const cell of tails) {
@@ -1723,19 +1743,21 @@ class Wall {
           }
         }
       }
-      cell.px = x;
-      cell.py = y;
+      if (x !== cell.px || y !== cell.py || scale !== cell.scale) {
+        cell.px = x;
+        cell.py = y;
+        cell.scale = scale;
+        cell.el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+      }
 
       // 高度写的是「缩放前的盒子高」：等比缩放之后正好等于 rect.h。
       // 如果 rect 的宽高比和照片本身不一样（放大时要给别的照片腾地方），
       // 这里就会短一点/长一点，img 的 object-fit: cover 负责裁切 —— 不变形。
       const boxH = Math.round((rect.h / scale) * 100) / 100;
-      if (Math.abs(boxH - cell.boxH) > 0.5) {
+      if (boxH !== cell.boxH) {
         cell.boxH = boxH;
         cell.el.style.height = `${boxH}px`;
       }
-
-      cell.el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
     }
     this.updateGlow();
   }
@@ -1773,7 +1795,6 @@ class Wall {
     }
 
     this.clampCam(!this.focusId);
-    this.updateCurtain();
   }
 
   private reveal(): void {
@@ -2116,6 +2137,7 @@ class Wall {
     const cell = this.byId.get(id);
     if (!cell || !cell.visible) return;
     if (!this.focusId) this.camBefore = { ...this.cam };
+    if (this.focusId) this.byId.get(this.focusId)?.el.classList.remove('is-focus', 'is-tall');
     this.focusId = id;
 
     // 点照片就是想用照片海了：如果幕布还挡着，顺手把它推上去
@@ -2123,13 +2145,10 @@ class Wall {
       window.scrollTo({ top: this.curtainH, behavior: 'smooth' });
     }
 
-    for (const other of this.cells) {
-      other.el.classList.toggle('is-focus', other === cell);
-    }
-    this.stage.classList.add('is-focused');
+    cell.el.classList.add('is-focus');
     this.hideHint();
 
-    this.layout();
+    this.layout({ focusOnly: true });
     this.centerOnFocus(true);
     this.syncResetLabel();
     this.syncUrl();
@@ -2139,10 +2158,9 @@ class Wall {
     if (!this.focusId) return;
     const previous = this.focusId;
     this.focusId = null;
-    for (const cell of this.cells) cell.el.classList.remove('is-focus', 'is-tall');
-    this.stage.classList.remove('is-focused');
+    this.byId.get(previous)?.el.classList.remove('is-focus', 'is-tall');
 
-    this.layout();
+    this.layout({ focusOnly: true });
     this.moveCam(this.camBefore.x, this.camBefore.y, animate);
     this.clampCam(animate);
     this.syncResetLabel();
@@ -2292,7 +2310,6 @@ class Wall {
     if (this.focusId && !this.byId.get(this.focusId)?.visible) {
       this.focusId = null;
       for (const cell of this.cells) cell.el.classList.remove('is-focus', 'is-tall');
-      this.stage.classList.remove('is-focused');
     }
 
     this.layout();
@@ -2339,7 +2356,6 @@ class Wall {
     }
     this.focusId = id;
     cell.el.classList.add('is-focus');
-    this.stage.classList.add('is-focused');
     this.layout({ instant: true });
     this.centerOnFocus(false);
     this.syncResetLabel();
@@ -2348,9 +2364,32 @@ class Wall {
 
   /* ---------------- 模式 / 提示 ---------------- */
 
+  // 仅在视口和预留区内启动滤镜。拖动中新进入预留区的照片直接取当前亮度。
+  private watchNearbyCells(): void {
+    if (!('IntersectionObserver' in window)) {
+      for (const cell of this.cells) this.nearCells.add(cell.el);
+      return;
+    }
+    const root = this.mode === 'camera' ? this.view : null;
+    if (this.nearObserver?.root === root) return;
+    this.nearObserver?.disconnect();
+    this.nearObserver = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) this.nearCells.add(target);
+        else this.nearCells.delete(target);
+        target.classList.toggle('is-near', isIntersecting);
+        const dim = isIntersecting && !!this.focusId;
+        target.classList.toggle('is-dim-static', dim);
+        target.classList.toggle('is-dimmed', dim);
+      }
+    }, { root, rootMargin: '300px' });
+    for (const cell of this.cells) this.nearObserver.observe(cell.el);
+  }
+
   private applyMode(): void {
     this.mode = this.query.matches ? 'scroll' : 'camera';
     this.root.dataset.galMode = this.mode;
+    this.watchNearbyCells();
     document.documentElement.classList.toggle('gal-camera', this.mode === 'camera');
 
     if (this.mode === 'scroll') {
@@ -2670,6 +2709,7 @@ class Wall {
     if (this.scrollAnim) window.cancelAnimationFrame(this.scrollAnim);
     this.dust?.destroy();
     this.themeObserver?.disconnect();
+    this.nearObserver?.disconnect();
     this.widthObserver?.disconnect();
     this.widthObserver = null;
     this.view.removeEventListener('pointerdown', this.onPointerDown);

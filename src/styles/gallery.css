@@ -263,7 +263,16 @@ html.gal-page.gal-camera .layout__main {
     height var(--gal-dur) var(--gal-ease),
     opacity 420ms var(--ease-soft) calc(var(--gal-i, 0) * 9ms),
     box-shadow 320ms var(--ease-soft),
-    filter 320ms var(--ease-soft);
+    filter var(--gal-filter-dur, 320ms) var(--ease-soft);
+}
+
+/* 只为视口附近的照片预备合成层，避免点击时集中重绘原图。 */
+.gal-cell.is-near:not(.is-filtered) {
+  will-change: transform, filter;
+}
+
+.gal-cell.is-dim-static:not(.is-focus) {
+  --gal-filter-dur: 0ms;
 }
 
 /* 首次排版完成后整片淡入 */
@@ -364,7 +373,7 @@ html.gal-page.gal-camera .layout__main {
    注意：不能拿一层半透明黑盖住整块画布 —— .gal-stage 有 will-change:transform
    （自成层叠上下文），放大那张就算 z-index 再高也翻不过去，会被一起压暗。
    所以：① 变暗层只沉在画布「下面」压星尘和底色；
-        ② 其余照片各自 dim 一下（filter 走合成层，96 张也不掉帧）。 */
+        ② 只让视口附近的非聚焦照片变暗。 */
 
 .gal-dim {
   position: absolute;
@@ -380,7 +389,7 @@ html.gal-page.gal-camera .layout__main {
   opacity: 1;
 }
 
-.gal-focus .gal-cell:not(.is-focus) {
+.gal-cell.is-dimmed:not(.is-focus) {
   filter: brightness(calc(1 - var(--gal-dim) * 0.72)) saturate(0.92);
 }
 
