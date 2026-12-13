@@ -16,6 +16,7 @@ import PageHeader from '../components/widgets/PageHeader.astro';
 import EmptyState from '../components/widgets/EmptyState.astro';
 import { Icon } from 'astro-icon/components';
 import { PAGE_TEXTS } from '../site.config';
+import { timingUrls } from '../utils/music-timings';
 import {
   MUSIC,
   MUSIC_READY,
@@ -28,7 +29,8 @@ import {
 const text = PAGE_TEXTS.music ?? { title: '音乐', subtitle: '本地音乐馆，挑一首慢慢听' };
 
 /* 带歌词的完整 payload：只有这个页面需要歌词文本 */
-const payload = toScriptJson(toClientMusic(MUSIC, { withLyrics: true }));
+const music = toClientMusic(MUSIC, { withLyrics: true });
+const payload = toScriptJson({ ...music, timingUrls });
 
 const firstPlaylist = MUSIC.playlists.find((item) => item.songs.length) ?? MUSIC.playlists[0];
 const firstSong = firstPlaylist?.songs[0];

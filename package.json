@@ -18,6 +18,7 @@
     "gen:logo": "node scripts/prep-logo.mjs",
     "gen:banner": "node scripts/prep-banner.mjs",
     "lyrics": "node scripts/fetch-lyrics.mjs",
+    "lyrics:align": "node scripts/align-lyrics.mjs",
     "deploy:worker": "wrangler deploy --config worker/wrangler.toml"
   },
   "dependencies": {

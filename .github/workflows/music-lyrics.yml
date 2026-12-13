@@ -1,0 +1,76 @@
+name: Music lyric alignment
+
+on:
+  push:
+    branches: [main]
+    paths: ['config/music.json']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: music-lyrics-main
+  cancel-in-progress: false
+
+jobs:
+  align:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            config
+            scripts
+            src/utils
+            src/scripts
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check for new audio or lyrics
+        id: check
+        run: node scripts/align-lyrics.mjs
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: steps.check.outputs.pending != '0'
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/lyrics/requirements.txt
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: steps.check.outputs.pending != '0'
+        with:
+          path: uploads/lyric-lab/mms.onnx
+          key: mms-fa-uint8-3949a7957375d802
+      - name: Prepare local model and dependencies
+        if: steps.check.outputs.pending != '0'
+        run: |
+          python -m pip install --disable-pip-version-check -r scripts/lyrics/requirements.txt
+          mkdir -p uploads/lyric-lab
+          model=uploads/lyric-lab/mms.onnx
+          if ! echo "3949a7957375d802a9f813ef2a26315a44a30cd65da647f9405f82cd9f55d42a  $model" | sha256sum -c --status; then
+            curl --fail --location --retry 3 --max-time 300 -o "$model" \
+              https://huggingface.co/xycld/lyric-align-mms-fa/resolve/06e6cbfa5c257d23981c922f6406f5def958eb95/mms_fa_uint8.onnx
+          fi
+      - name: Align pending tracks
+        if: steps.check.outputs.pending != '0'
+        run: LYRIC_PYTHON="$(command -v python)" node scripts/align-lyrics.mjs --write
+      - name: Publish timing changes only
+        if: steps.check.outputs.pending != '0' && !cancelled() && steps.check.outcome == 'success'
+        run: |
+          git add -- config/music-timings.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'music: 自动更新逐字歌词时间轴'
+          git fetch --depth=1 origin main
+          if ! git diff --quiet HEAD^ FETCH_HEAD -- config/music.json config/music-timings.json; then
+            echo '音乐库或时间轴已变化，跳过本次写回。'
+            exit 0
+          fi
+          git rebase --onto FETCH_HEAD HEAD^
+          git push origin HEAD:main
