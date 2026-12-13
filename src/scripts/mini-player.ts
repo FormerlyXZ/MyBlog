@@ -11,6 +11,7 @@
  */
 
 import { onPageLoad } from './pageload';
+import { bindHeart } from './music-likes';
 import { applyCoverPalette } from './cover-palette';
 import { bindScrubber, clamp01 } from './scrub';
 import {
@@ -255,7 +256,9 @@ function init(): void {
   if (el.dataset.mpBound !== '1') {
     el.dataset.mpBound = '1';
     bind();
+    const renderHeart = bindHeart(el.querySelector('[data-music-heart]')!, () => getState().songId);
     subscribe(({ type, state }) => {
+      if (type === 'change') renderHeart();
       if (type === 'tick' && scrubbing) return;
       render(state);
     });

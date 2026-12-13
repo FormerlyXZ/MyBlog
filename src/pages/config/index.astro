@@ -671,6 +671,9 @@ const fitOptions = [
                         <label>专辑 <input class="input-pill" name="album" /></label>
                         <label>时长（秒） <input class="input-pill" name="duration" type="number" min="0" step="1" /></label>
                       </div>
+                      <label class="flex items-center gap-2 text-sm">
+                        <input type="checkbox" data-ma-download /> 允许访客下载歌曲（内嵌封面和歌词）
+                      </label>
                       <label class="ma-lyrics-label">歌词
                         <textarea class="input-pill" name="lyrics" rows="5" spellcheck="false"
                           placeholder="[00:12.34] 歌词"></textarea>

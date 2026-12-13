@@ -16,12 +16,15 @@
  */
 
 import { onPageLoad } from './pageload';
+import { isLiked, onLikesChange } from './music-likes';
+import { trackPlays } from './music-plays';
 
 /* ---------------- 类型 ---------------- */
 
 export type PlayMode = 'list' | 'one' | 'shuffle';
 
 export interface PlayerSong {
+  downloadable?: boolean;
   id: string;
   title: string;
   artist: string;
@@ -75,18 +78,33 @@ let mode: PlayMode = 'list';
 let volume = 0.8;
 let muted = false;
 let blocked = false;
-let restored = false;
 
 let audio: HTMLAudioElement | null = null;
 let audioSongId: string | null = null;
-let bound = false;
 let ready = false;
 
-/** 还没加载好元数据时记下想跳到的位置，metadata 一到就补上 */
+/** 当前歌曲的续播位置或用户指定的跳转位置，元数据就绪后再应用 */
 let pendingSeek: number | null = null;
 
 /** 随机播放用的洗牌队列 */
 let shuffleBag: string[] = [];
+let likedQueue = false;
+
+export function likedSongs() {
+  return playlists.flatMap((list) => list.songs.filter((song) => isLiked(song.id)));
+}
+
+function playbackList() {
+  const list = currentPlaylist();
+  return likedQueue && list ? { ...list, songs: likedSongs() } : list;
+}
+
+function useLikedQueue(value: boolean) {
+  if (likedQueue === value) return;
+  likedQueue = value;
+  shuffleBag = [];
+  history = [];
+}
 
 /**
  * 播放历史（最近放过的歌，越靠后越新）。
@@ -164,8 +182,7 @@ function snapshot(): PlayerSnapshot {
     mode,
     volume,
     muted,
-    currentTime:
-      audio && audioSongId === song?.id ? pendingSeek ?? audio.currentTime : 0,
+    currentTime: pendingSeek ?? (audio && audioSongId === song?.id ? audio.currentTime : 0),
     duration:
       (audio && audioSongId === song?.id && Number.isFinite(audio.duration) ? audio.duration : 0) ||
       song?.duration ||
@@ -200,16 +217,24 @@ function emit(type: 'change' | 'tick'): void {
 interface StoredState {
   playlistId?: string | null;
   songId?: string | null;
+  currentTime?: number;
+  playing?: boolean;
   mode?: PlayMode;
   volume?: number;
   muted?: boolean;
 }
 
+let lastSavedTime = 0;
+
 function save(): void {
+  const { currentTime, playing } = snapshot();
+  lastSavedTime = currentTime;
   try {
     const payload: StoredState = {
       playlistId,
       songId,
+      currentTime: audio?.ended ? 0 : currentTime,
+      playing,
       mode,
       volume,
       muted,
@@ -220,30 +245,36 @@ function save(): void {
   }
 }
 
-function restore(): void {
-  if (restored) return;
-  restored = true;
+/** 只在上次正在播放且歌曲仍在歌单里时请求自动续播。 */
+function restore(): boolean {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
+    if (!raw) return false;
     const data = JSON.parse(raw) as StoredState;
     if (data.mode === 'list' || data.mode === 'one' || data.mode === 'shuffle') mode = data.mode;
     if (typeof data.volume === 'number' && data.volume >= 0 && data.volume <= 1) volume = data.volume;
     if (typeof data.muted === 'boolean') muted = data.muted;
 
-    // 只恢复「上次听到哪首」，不自动播放（浏览器也会拦）
-    if (typeof data.songId === 'string' && data.songId && findSong(data.songId)) {
-      const owner = findPlaylistOf(data.songId);
-      if (owner) {
-        playlistId = owner.id;
-        songId = data.songId;
+    const owner = typeof data.songId === 'string' ? findPlaylistOf(data.songId) : null;
+    if (owner && data.songId) {
+      playlistId = owner.id;
+      songId = data.songId;
+      const time = data.currentTime;
+      // 歌单时长按整秒取整，允许最后不足一秒的误差。
+      const duration = currentSong()?.duration;
+      if (typeof time === 'number' && Number.isFinite(time) && time > 0 && (!duration || time < duration + 1)) {
+        pendingSeek = time;
       }
-    } else if (typeof data.playlistId === 'string' && playlists.some((item) => item.id === data.playlistId)) {
+      return data.playing === true;
+    }
+    if (typeof data.playlistId === 'string' && playlists.some((item) => item.id === data.playlistId)) {
       playlistId = data.playlistId;
+      songId = currentPlaylist()?.songs[0]?.id ?? null;
     }
   } catch {
     /* 坏数据当没有 */
   }
+  return false;
 }
 
 /* ---------------- 频谱（给律动可视化用） ---------------- */
@@ -498,18 +529,20 @@ function ensureAudio(): HTMLAudioElement | null {
   if (audio) return audio;
   audio = document.querySelector<HTMLAudioElement>('[data-mp-audio]');
   if (!audio) return null;
+  trackPlays(audio, () => audioSongId);
 
   applyGain(targetVolume());
 
   audio.addEventListener('timeupdate', () => {
     emit('tick');
     updateMediaPosition();
+    // 后台进程可能直接被系统回收，播放中每隔约 5 秒留一次进度。
+    if (!audio!.paused && pendingSeek === null && Math.abs(audio!.currentTime - lastSavedTime) >= 5) save();
   });
   audio.addEventListener('loadedmetadata', () => {
-    // 之前点过歌词 / 拖过进度条：等元数据就绪再补一次真正的跳转
     if (pendingSeek !== null) {
-      const duration = Number.isFinite(audio!.duration) ? audio!.duration : pendingSeek;
-      const target = Math.max(0, Math.min(pendingSeek, duration));
+      // 音源可能已被替换，过期的进度不能让新音源一加载就跳到结尾。
+      const target = pendingSeek >= audio!.duration ? 0 : pendingSeek;
       pendingSeek = null;
       audio!.currentTime = target;
     }
@@ -517,12 +550,17 @@ function ensureAudio(): HTMLAudioElement | null {
   });
   audio.addEventListener('play', () => {
     blocked = false;
+    save();
     emit('change');
     syncMediaSession();
   });
   // 真的出声了才接管元素：跨域音频拿不到 CORS 时接管 = 整段静音，见 connectSource()
   audio.addEventListener('playing', () => connectSource());
-  audio.addEventListener('pause', () => emit('change'));
+  audio.addEventListener('pause', () => {
+    save();
+    emit('change');
+  });
+  audio.addEventListener('seeked', save);
   audio.addEventListener('ended', () => {
     if (mode === 'one') {
       audio!.currentTime = 0;
@@ -545,7 +583,7 @@ function ensureAudio(): HTMLAudioElement | null {
       }
     }
     // 音频加载失败就跳到下一首，别卡住
-    const playlist = currentPlaylist();
+    const playlist = playbackList();
     if (playlist && playlist.songs.length > 1) next({ silent: true });
   });
 
@@ -574,7 +612,7 @@ function audioSrc(url: string): string {
   }
 }
 
-function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean } = {}): void {
+function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean; startAt?: number } = {}): void {
   const el = ensureAudio();
   const song = findSong(id);
   if (!el || !song) return;
@@ -582,6 +620,8 @@ function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean 
   const { autoplay = true, remember = true } = options;
   const owner = findPlaylistOf(id);
   const previous = songId;
+  if (previous !== id) pendingSeek = null;
+  if (options.startAt !== undefined) pendingSeek = options.startAt;
   if (owner) playlistId = owner.id;
   songId = id;
   blocked = false;
@@ -601,9 +641,13 @@ function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean 
     // 上一首要是因为 CORS 降级过，换歌时重新给一次机会
     mediaCorsBlocked = false;
     el.setAttribute('crossorigin', 'anonymous');
-    el.preload = 'auto';
+    // play() 获准时会自行加载。自动续播被拦时，等用户点击再请求音频。
+    el.preload = autoplay ? 'none' : 'auto';
     el.src = audioSrc(song.src);
     el.currentTime = 0;
+  } else if (options.startAt !== undefined && el.readyState > 0) {
+    pendingSeek = null;
+    el.currentTime = options.startAt < el.duration ? options.startAt : 0;
   }
 
   syncMediaSession();
@@ -621,7 +665,8 @@ function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean 
   }
 }
 
-export function playSong(id: string): void {
+export function playSong(id: string, fromLikes = false): void {
+  useLikedQueue(fromLikes);
   resumeAudioGraph();
   loadSong(id, { autoplay: true });
 }
@@ -655,7 +700,7 @@ export function pause(): void {
 }
 
 function nextShuffled(): string | null {
-  const playlist = currentPlaylist();
+  const playlist = playbackList();
   if (!playlist) return null;
   const ids = playlist.songs.map((item) => item.id);
 
@@ -675,14 +720,18 @@ function nextShuffled(): string | null {
 }
 
 export function next(options: { fromEnd?: boolean; silent?: boolean } = {}): void {
-  const playlist = currentPlaylist();
+  const playlist = playbackList();
   if (!playlist || !playlist.songs.length) return;
+  if (playlist.songs.length === 1) {
+    loadSong(playlist.songs[0]!.id, { autoplay: !options.silent, startAt: 0 });
+    return;
+  }
 
   /* 随机播放：下一首永远是新的随机（同一轮里不重复），
      换走的那首会被 loadSong 记进历史，好让「上一首」退得回去 */
   if (mode === 'shuffle') {
     const id = nextShuffled();
-    if (id) loadSong(id, { autoplay: true });
+    if (id) loadSong(id, { autoplay: !options.silent });
     return;
   }
 
@@ -693,15 +742,20 @@ export function next(options: { fromEnd?: boolean; silent?: boolean } = {}): voi
 }
 
 export function prev(): void {
-  const playlist = currentPlaylist();
+  const playlist = playbackList();
   if (!playlist || !playlist.songs.length) return;
+  if (playlist.songs.length === 1 || (likedQueue && !isLiked(songId!))) {
+    loadSong(playlist.songs[playlist.songs.length - 1]!.id, { startAt: 0 });
+    return;
+  }
 
   /* 随机播放：上一首 = 真的退回到上一首（历史栈顶），不是再随机一首。
      这里不套「听超过 3 秒先从头放」那条 —— 随机模式下历史里明明有上一首，
      按上一首却原地重放会让人以为按坏了。历史空（刚进页面 / 只听过这一首）
      才退化成「从头再来」。 */
   if (mode === 'shuffle') {
-    const back = history.pop();
+    let back = history.pop();
+    while (back && likedQueue && !isLiked(back)) back = history.pop();
     if (back) {
       loadSong(back, { autoplay: true, remember: false });
       return;
@@ -718,15 +772,6 @@ export function prev(): void {
      以前这里套了一条「已经放了 3 秒以上就先把这首从头放」的规则，结果听了一会儿
      （尤其是在全屏里听）按上一首只会把当前这首重播，看着像按钮坏了，所以去掉了。
      只有歌单里就一首歌的时候没有「上一首」可退，才退化成从头再来。 */
-  const el = ensureAudio();
-  if (playlist.songs.length === 1) {
-    if (el && audioSongId === songId) {
-      el.currentTime = 0;
-      if (el.paused) void el.play().catch(() => {});
-    }
-    return;
-  }
-
   const index = playlist.songs.findIndex((item) => item.id === songId);
   const safeIndex = index < 0 ? 0 : index;
   const target = playlist.songs[(safeIndex - 1 + playlist.songs.length) % playlist.songs.length];
@@ -752,12 +797,14 @@ export function seek(seconds: number): void {
   if (el.readyState === 0) {
     pendingSeek = target;
     el.preload = 'auto';
+    save();
     emit('change');
     return;
   }
 
   pendingSeek = null;
   el.currentTime = Math.min(target, Number.isFinite(el.duration) ? el.duration : target);
+  save();
   emit('change');
 }
 
@@ -798,6 +845,7 @@ export function setPlaylist(id: string, options: { autoplay?: boolean } = {}): v
   const playlist = playlists.find((item) => item.id === id);
   if (!playlist || !playlist.songs.length) return;
   playlistId = id;
+  useLikedQueue(false);
   shuffleBag = [];
   const first = playlist.songs[0]!;
   loadSong(first.id, { autoplay: options.autoplay ?? false });
@@ -867,30 +915,55 @@ export function isReady(): boolean {
   return ready;
 }
 
+function openSharedSong(): boolean {
+  if (!document.querySelector('[data-music-page]')) return false;
+  const url = new URL(location.href);
+  const id = url.searchParams.get('song');
+  const song = id && findSong(id);
+  if (!song) return false;
+  const time = Number(url.searchParams.get('t'));
+  useLikedQueue(false);
+  const validTime = Number.isFinite(time) && time > 0 && (!song.duration || time < song.duration + 1);
+  loadSong(song.id, { startAt: validTime ? time : 0 });
+  // 链接只定位一次，后续刷新沿用用户最新的播放进度。
+  url.searchParams.delete('song');
+  url.searchParams.delete('t');
+  window.history.replaceState(window.history.state, '', url);
+  return true;
+}
+
 function start(): void {
-  if (started) return;
+  if (started) {
+    openSharedSong();
+    return;
+  }
   readData();
   if (!ready) return;
   started = true;
 
-  restore();
+  const resume = restore();
   ensureAudio();
-  applyVolume();
-
-  if (bound) return;
-  bound = true;
-
-  // 换页后（元素还在）只需重画一次；音频元素自己带着状态
-  document.addEventListener('astro:before-swap', () => {
-    /* 什么都不用做：audio 元素被 transition:persist 保住了 */
+  onLikesChange(() => {
+    if (likedQueue) {
+      shuffleBag = [];
+      if (!likedSongs().length) useLikedQueue(false);
+    }
+    emit('change');
   });
-  window.addEventListener('pagehide', save);
 
-  emit('change');
-}
+  // 暂停和跳转已经单独保存。闲置标签页退出时不要覆盖其他页面的新进度。
+  const saveIfPlaying = () => {
+    if (audio && !audio.paused) save();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) saveIfPlaying();
+  });
+  window.addEventListener('pagehide', saveIfPlaying);
 
-function applyVolume(): void {
-  if (audio) applyGain(targetVolume());
+  // 暂停时只显示上次进度，等用户按播放才加载音源。
+  if (openSharedSong()) return;
+  if (resume && songId) loadSong(songId);
+  else emit('change');
 }
 
 /**

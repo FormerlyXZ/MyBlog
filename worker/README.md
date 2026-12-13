@@ -1,7 +1,7 @@
 # worker/ —— 博客的云端小服务（Cloudflare Worker）
 
 这个目录放的是一段很小的云端代码，部署后地址是 **https://auth.melodyxz.top**。
-它同时给博客做五件事：
+它同时给博客做六件事：
 
 1. **后台登录中转**：Sveltia 编辑器点「GitHub 登录」时，帮它跟 GitHub 换令牌
 2. **前台 GitHub 登录**：访客在站点点「GitHub 登录」时，同样帮它换令牌（scope 只有 `read:user`）
@@ -9,11 +9,17 @@
 4. **站长统计**：只有站长账号能看的总阅读、今日阅读、文章排行、近 14 天趋势
 5. **图床读写**：把图片 / 音频 / 视频 / PDF 存进 Cloudflare R2（桶 `my-picture`），
    公网读走 `picture.melodyxz.top`（EdgeOne 边缘 → 私有回源 R2）
+6. **音乐**　通过 `MUSIC_CATALOG` 读取静态站发布的歌曲目录，使用 `music:` 前缀隔离音乐数据。用 `node --test worker/music.test.mjs` 在仓库根目录离线测试。
 
 ## 接口一览
 
 | 路径 | 方法 | 作用 |
 | --- | --- | --- |
+| `/api/music/likes` | GET | 登录者自己的喜欢列表 |
+| `/api/music/like` | POST | 登录后提交 `{id, liked}` 设置喜欢状态 |
+| `/api/music/play` | POST | 提交 `{id}` 上报有效播放，不返回计数 |
+| `/api/music/stats` | GET | 站长专属的喜欢数、播放量、近 14 天趋势 |
+| `/api/music/download` | GET | 通过 `song` 指定歌曲 ID，`file` 指定 audio 或 cover，仅下载目录中开放的文件 |
 | `/` | GET | 健康检查，返回一行文字 |
 | `/auth` | GET | 生成一次性 `state`，把弹窗送到 GitHub 授权页（`scope=repo` 给编辑器，`scope=read:user` 给前台点赞） |
 | `/callback` | GET | GitHub 带 `code` 回来，校验 `state`，换令牌，再通过 postMessage 交给页面 |

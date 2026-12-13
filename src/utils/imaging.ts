@@ -262,6 +262,7 @@ export async function compressImage(
         if (result.blob.size <= opts.targetBytes) break;
       }
 
+      if (!best) break; // 没有编码结果时交给下方统一报错
       // 达标了、或者压到目标以内，就别再缩了
       if (best.blob.size <= opts.targetBytes) break;
       // 没达标但已经在硬上限内、且再缩会明显掉画质 → 收手

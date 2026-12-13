@@ -2,35 +2,35 @@
  * 音乐库数据层
  * ============================================================
  * 数据来源：config/music.json（构建输入，改完要重新 build）
- * 音频 / 封面 / 歌词全部是**站内本地文件**，不调用任何第三方接口：
+ * 音频和封面可以使用 R2 公网地址或站内路径，歌词使用内嵌文本。
  *
  *   public/music/audio/xxx.mp3      音频
  *   public/music/covers/xxx.jpg     封面
- *   public/music/lyrics/xxx.lrc     歌词（可选，也可以把 LRC 文本直接写进 JSON）
  *
  * 结构：
  *   {
  *     playlists: [
  *       {
  *         id, name, description?, cover?,
- *         songs: [{ id, title, artist, album?, src, cover?, duration?, lyrics? }]
+ *         songs: [{ id, title, artist, album?, src, cover?, duration?, lyrics?, downloadable? }]
  *       }
  *     ]
  *   }
  *
- * 站长在「站点配置 → 音乐库」上传，提交到 GitHub 后自动部署，这里只负责读。
+ * 站长在「站点配置 → 音乐库」上传到 R2，配置提交到 GitHub 后自动部署。
  * ============================================================
  */
 
 import musicJson from '../../config/music.json';
 
 export interface MusicSong {
+  downloadable?: boolean;
   /** 全局唯一 id，播放器靠它记「上次听到哪首」 */
   id: string;
   title: string;
   artist: string;
   album?: string;
-  /** 站内绝对路径，如 /music/audio/1699999999-song.mp3 */
+  /** 音频地址或站内绝对路径 */
   src: string;
   cover?: string;
   /** 时长（秒），用于列表右侧显示；0 / 缺省时以播放器实测为准 */
@@ -93,6 +93,7 @@ export function normalizeMusic(raw: unknown): MusicConfig {
       if (!src) return; // 没有音频文件的条目不算一首歌
 
       songs.push({
+        downloadable: song.downloadable === true,
         id: uniqueId(song.id, 'song', songIndex),
         title: str(song.title).trim() || `未命名曲目 ${songIndex + 1}`,
         artist: str(song.artist).trim() || '未知艺术家',
@@ -138,6 +139,7 @@ export function findSong(id: string): { song: MusicSong; playlist: MusicPlaylist
 
 /** 音乐页 / 播放器都只需要这些字段 */
 export interface ClientSong {
+  downloadable?: boolean;
   id: string;
   title: string;
   artist: string;
@@ -158,6 +160,7 @@ export function toClientMusic(config: MusicConfig, options: { withLyrics?: boole
       description: playlist.description,
       cover: playlist.cover,
       songs: playlist.songs.map((song) => ({
+        downloadable: song.downloadable,
         id: song.id,
         title: song.title,
         artist: song.artist,

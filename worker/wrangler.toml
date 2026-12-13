@@ -9,6 +9,7 @@ compatibility_date = "2026-10-01"
 
 # 非机密的配置放这里，会随代码提交到仓库
 [vars]
+MUSIC_CATALOG = "https://www.melodyxz.top/music/catalog.json"
 # 只有这些站点能收到登录令牌，其它网站一律拿不到
 # 后面两个 localhost 是给你本地 npm run dev 调试登录/点赞用的，不需要可以删掉
 ALLOWED_ORIGINS = "https://melodyxz.top,https://www.melodyxz.top,http://localhost:4321,http://127.0.0.1:4321"

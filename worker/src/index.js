@@ -139,6 +139,8 @@ export default {
       if (path === '/auth') return await handleAuth(request, url, env);
       if (path === '/callback') return await handleCallback(request, url, env);
 
+      if (path === '/api/music/stats') return await handleStats(request, env, true);
+      if (path.startsWith('/api/music/')) return await handleMusic(request, env, path, url);
       if (path === '/api/me') return await handleMe(request, env);
       if (path === '/api/meta') return await handleMeta(request, url, env);
       if (path === '/api/like') return await handleLike(request, env);
@@ -585,7 +587,7 @@ async function handleSite(env) {
   return json({ ok: true, views, likes });
 }
 
-async function handleStats(request, env) {
+async function handleStats(request, env, music = false) {
   if (!env.BLOG_KV) return json({ ok: false, error: 'kv_not_configured' }, 503);
 
   const viewer = await verifyViewer(request, env);
@@ -597,6 +599,8 @@ async function handleStats(request, env) {
   if (!owners.includes(String(viewer.login).toLowerCase())) {
     return json({ ok: false, error: 'forbidden', message: '这不是站长账号，看不到统计' }, 403);
   }
+
+  if (music) return musicStats(env);
 
   // 逐篇阅读数
   const records = new Map();
@@ -1234,6 +1238,110 @@ function formatBytes(bytes) {
 // ---------------------------------------------------------------------------
 // KV 小工具
 // ---------------------------------------------------------------------------
+
+// 音乐与文章分开存放。公开接口不返回播放量、喜欢人数或其他用户的数据。
+async function* musicKeys(kv, prefix) {
+  let cursor;
+  do {
+    const page = await kv.list({ prefix, cursor });
+    yield* page.keys;
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+}
+
+async function handleMusic(request, env, path, url) {
+  const kv = env.BLOG_KV;
+  const action = path.slice('/api/music/'.length);
+  const methods = { likes: 'GET', like: 'POST', play: 'POST', download: 'GET' };
+  if (!Object.hasOwn(methods, action)) return json({ ok: false }, 404);
+  if (request.method !== methods[action]) return json({ ok: false }, 405);
+
+  let userPrefix;
+  if (action === 'likes' || action === 'like') {
+    const viewer = await verifyViewer(request, env);
+    if (!viewer) return json({ ok: false, message: '请重新登录 GitHub' }, 401);
+    userPrefix = 'music:like:' + viewer.id + ':';
+    if (action === 'likes') {
+      const ids = [];
+      for await (const key of musicKeys(kv, userPrefix)) ids.push(key.name.slice(userPrefix.length));
+      return json({ ok: true, ids });
+    }
+  }
+
+  const body = request.method === 'POST' ? await readJson(request) : null;
+  const id = action === 'download' ? url.searchParams.get('song') : body?.id;
+  if (!id || typeof id !== 'string' || new TextEncoder().encode(id).length > 440) {
+    return json({ ok: false, message: '歌曲 ID 无效' }, 400);
+  }
+  const response = await fetch(env.MUSIC_CATALOG, { cf: { cacheTtl: 60 } });
+  if (!response.ok) return json({ ok: false, message: '歌曲目录暂不可用' }, 503);
+  const song = (await response.json()).find((item) => item.id === id);
+  if (!song) return json({ ok: false, message: '未找到这首歌' }, 404);
+
+  if (action === 'download') return downloadMusic(env, song, url.searchParams.get('file'));
+  if (action === 'like') {
+    if (typeof body.liked !== 'boolean') return json({ ok: false }, 400);
+    // 一人一首只占一个键，统计时直接数记录，不另写共享的喜欢计数器。
+    if (body.liked) await kv.put(userPrefix + id, '1');
+    else await kv.delete(userPrefix + id);
+    return json({ ok: true, liked: body.liked });
+  }
+
+  const ip = request.headers.get('cf-connecting-ip') || '0.0.0.0';
+  const seen = 'music:seen:' + await sha1(ip + '|' + id);
+  if (!await kv.get(seen)) {
+    const key = 'music:play:' + id;
+    const record = await kv.get(key, 'json') || { count: 0, days: {} };
+    const today = todayInChina();
+    record.count++;
+    record.days[today] = (record.days[today] || 0) + 1;
+    trimDays(record.days);
+    // metadata 随 list 一同返回，后台查看排行无需逐首 get。
+    await kv.put(key, JSON.stringify(record), { metadata: record });
+    await kv.put(seen, '1', { expirationTtl: VIEW_DEDUPE_TTL });
+  }
+  return json({ ok: true });
+}
+
+async function downloadMusic(env, song, file) {
+  if (!song.downloadable) return json({ ok: false, message: '此歌曲未开放下载' }, 403);
+  const source = file === 'audio' ? song.src : file === 'cover' ? song.cover : null;
+  if (!source || !source.startsWith(mediaBase(env) + '/')) return json({ ok: false }, 404);
+  const key = cleanKey(decodeURIComponent(new URL(source).pathname));
+  const type = key && typeFromKey(key);
+  if (!type || !type.startsWith(file === 'audio' ? 'audio/' : 'image/')) return json({ ok: false }, 404);
+  const object = await env.MEDIA_BUCKET.get(key);
+  if (!object) return json({ ok: false, message: '文件不存在' }, 404);
+  const name = (song.artist + ' - ' + song.title).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+  const filename = encodeURIComponent(name + key.slice(key.lastIndexOf('.'))).replace(/'/g, '%27');
+  return new Response(object.body, { headers: {
+    ...corsHeaders(),
+    'content-type': type,
+    'content-disposition': "attachment; filename*=UTF-8''" + filename,
+    'cache-control': 'private, no-store',
+  } });
+}
+
+async function musicStats(env) {
+  const songs = new Map();
+  const daily = Array.from({ length: DAILY_WINDOW }, (_, i) => ({
+    date: dateOffsetInChina(i + 1 - DAILY_WINDOW), plays: 0,
+  }));
+  function row(id) {
+    if (!songs.has(id)) songs.set(id, { id, plays: 0, likes: 0 });
+    return songs.get(id);
+  }
+  for await (const key of musicKeys(env.BLOG_KV, 'music:like:')) {
+    row(key.name.replace(/^music:like:\d+:/, '')).likes++;
+  }
+  for await (const key of musicKeys(env.BLOG_KV, 'music:play:')) {
+    const record = key.metadata;
+    if (!record) continue;
+    row(key.name.slice('music:play:'.length)).plays = record.count;
+    for (const day of daily) day.plays += record.days[day.date] || 0;
+  }
+  return json({ ok: true, songs: [...songs.values()], daily, generatedAt: new Date().toISOString() });
+}
 
 async function getCounter(env, key) {
   const value = await env.BLOG_KV.get(key);

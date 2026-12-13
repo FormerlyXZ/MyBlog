@@ -85,7 +85,7 @@ const catalogJson = JSON.stringify(catalog).replace(/</g, '\\u003c');
           <span class="st-head__bar" aria-hidden="true"></span>
           站点统计
         </h1>
-        <p class="st-head__sub">阅读趋势、维度分布与文章排行</p>
+        <p class="st-head__sub">文章阅读与音乐播放趋势</p>
       </div>
       <div class="st-head__actions" data-stats-actions hidden>
         <span class="st-head__time" data-stats-meta></span>
@@ -110,6 +110,46 @@ const catalogJson = JSON.stringify(catalog).replace(/</g, '\\u003c');
 
     <!-- 仪表盘主体 -->
     <div class="st-body" data-stats-body hidden>
+      <div class="st-seg self-start" role="group" aria-label="统计内容">
+        <button type="button" class="st-seg__item" data-section="articles" aria-pressed="true">文章统计</button>
+        <button type="button" class="st-seg__item" data-section="music" aria-pressed="false">音乐统计</button>
+      </div>
+      <div class="st-body" data-music-stats hidden>
+        <p role="status" class="text-sm"></p>
+        <div class="st-body" data-music-results hidden>
+          <section class="st-kpis" aria-label="音乐概览">
+            {['总播放量', '今日播放', '总喜欢数', '歌曲数量'].map((label, index) => (
+              <div class:list={['st-kpi', { 'st-kpi--today': index === 1 }]}>
+                <span class="st-kpi__label">{label}</span>
+                <strong class="st-kpi__value" data-music-kpi>—</strong>
+              </div>
+            ))}
+          </section>
+          <section class="st-panel">
+            <div class="st-panel__head">
+              <h2 class="st-panel__title">近 14 天播放趋势</h2>
+              <span class="st-panel__sub">实际播放满 30 秒计入，同一 IP 同一首歌 30 分钟内计一次</span>
+            </div>
+            <div class="st-music-trend"></div>
+          </section>
+          <section class="st-panel">
+            <div class="st-panel__head">
+              <h2 class="st-panel__title">歌曲排行</h2>
+              <div class="st-panel__controls">
+                <input type="search" class="st-input" placeholder="搜索歌曲或歌手" aria-label="搜索歌曲或歌手" />
+                <select class="st-select" aria-label="歌曲排序">
+                  <option value="plays">播放最多</option>
+                  <option value="likes">喜欢最多</option>
+                  <option value="zero">从未播放</option>
+                </select>
+              </div>
+            </div>
+            <div class="st-music-row text-xs opacity-70"><span>#</span><span>歌曲 / 歌手</span><span>播放</span><span>喜欢</span></div>
+            <ol></ol>
+          </section>
+        </div>
+      </div>
+      <div class="st-body" data-article-stats>
       <!-- ① 四格核心指标 -->
       <section class="st-kpis" aria-label="核心指标">
         <div class="st-kpi">
@@ -311,6 +351,7 @@ const catalogJson = JSON.stringify(catalog).replace(/</g, '\\u003c');
 
         <ol class="st-rank-list" data-rank-list></ol>
       </section>
+      </div>
     </div>
   </div>
 

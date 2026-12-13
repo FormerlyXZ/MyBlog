@@ -10,6 +10,8 @@
  * 页面本身只负责「把状态画出来」和列表/歌词的交互。
  */
 import BaseLayout from '../layouts/BaseLayout.astro';
+import MusicHeart from '../components/music/MusicHeart.astro';
+import SongActions from '../components/music/SongActions.astro';
 import PageHeader from '../components/widgets/PageHeader.astro';
 import EmptyState from '../components/widgets/EmptyState.astro';
 import { Icon } from 'astro-icon/components';
@@ -203,6 +205,18 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
             </div>
 
             <div class="mu-subcontrols">
+              <div class="mu-tools">
+                <MusicHeart />
+                <button type="button" class="mu-icon-btn" data-action="download" title="下载歌曲" aria-label="下载歌曲">
+                  <Icon name="material-symbols:download-rounded" />
+                </button>
+                <button type="button" class="mu-icon-btn" data-action="share" title="分享歌曲" aria-label="分享歌曲">
+                  <Icon name="material-symbols:ios-share-rounded" />
+                </button>
+                <button type="button" class="mu-icon-btn" data-action="more" aria-label="更多操作" aria-haspopup="dialog">
+                  <Icon name="material-symbols:more-horiz-rounded" />
+                </button>
+              </div>
               <button type="button" class="mu-icon-btn" data-mu-mute aria-label="静音 / 取消静音" title="静音">
                 <Icon name="material-symbols:volume-up-rounded" class="mp-vol-on h-[1.15rem] w-[1.15rem]" />
                 <Icon name="material-symbols:volume-off-rounded" class="mp-vol-off h-[1.15rem] w-[1.15rem]" />
@@ -260,6 +274,11 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
                   autocomplete="off"
                   aria-label="搜索歌曲"
                 />
+                <button type="button" class="mu-liked-filter" data-mu-liked aria-label="我喜欢" aria-pressed="false">
+                  <Icon name="material-symbols:favorite-outline-rounded" is:inline />
+                  <Icon name="material-symbols:favorite-rounded" is:inline />
+                  <span>我喜欢</span>
+                </button>
               </div>
               <div class="mu-list" data-mu-list />
             </div>
@@ -308,6 +327,7 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
               </button>
             </header>
           </dialog>
+          <SongActions />
         </div>
       </div>
     )

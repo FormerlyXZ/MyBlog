@@ -1,0 +1,49 @@
+---
+import { Icon } from 'astro-icon/components';
+---
+<dialog class="mu-actions" data-mu-actions aria-labelledby="mu-action-heading mu-action-title">
+  <div class="mu-actions__grip" aria-hidden="true"></div>
+  <button class="mu-actions__close" type="button" data-dismiss aria-label="关闭">
+    <Icon name="material-symbols:close-rounded" is:inline />
+  </button>
+  <div class="mu-actions__main">
+    <header class="mu-actions__song">
+      <img alt="" width="56" height="56" />
+      <div class="min-w-0">
+        <span id="mu-action-heading"></span>
+        <h2 id="mu-action-title" class="truncate font-bold"></h2>
+        <p class="truncate text-sm"></p>
+      </div>
+    </header>
+    <section data-action-panel="more" class="mu-actions__buttons">
+      <button type="button" data-action="download">
+        <Icon name="material-symbols:download-rounded" is:inline />下载歌曲
+      </button>
+      <button type="button" data-action="share">
+        <Icon name="material-symbols:ios-share-rounded" is:inline />分享歌曲
+      </button>
+    </section>
+    <section data-action-panel="share" hidden>
+      <label class="mu-actions__time">
+        <input type="checkbox" data-with-time />
+        <span>从 <strong data-share-time></strong> 开始分享</span>
+      </label>
+      <div class="mu-actions__buttons">
+        <button type="button" data-copy>
+          <Icon name="material-symbols:content-copy-rounded" is:inline /><span aria-live="polite">复制链接</span>
+        </button>
+        <button type="button" data-qr aria-controls="mu-qr" aria-expanded="false">
+          <Icon name="material-symbols:qr-code-rounded" is:inline />二维码
+        </button>
+      </div>
+      <input class="mu-actions__url" aria-label="分享链接" readonly hidden />
+    </section>
+    <p role="status" class="mu-actions__message"></p>
+  </div>
+  <figure id="mu-qr" class="mu-actions__qr" hidden>
+    <div></div>
+    <figcaption>扫码听歌</figcaption>
+  </figure>
+  <button type="button" class="mu-actions__cancel" data-dismiss>取消</button>
+</dialog>
+<div class="mu-download-notice" role="status" aria-live="polite" data-download-notice></div>

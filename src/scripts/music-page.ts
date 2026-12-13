@@ -13,10 +13,14 @@
 import { onBeforeSwap, onPageLoad } from './pageload';
 import { applyCoverPalette } from './cover-palette';
 import { bindScrubber, clamp01 } from './scrub';
+import { getSession } from '../utils/site';
+import { bindHeart, requireLikes } from './music-likes';
+import { bindSongActions } from './song-actions';
 import {
   cycleMode,
   formatTime,
   getState,
+  likedSongs,
   next,
   playSong,
   prev,
@@ -79,6 +83,8 @@ let globalBound = false;
 
 let currentView: 'list' | 'lyrics' = 'list';
 let activeFilter = '';
+let onlyLiked = false;
+let renderHeart: (() => void) | undefined;
 let listKey = '';
 let scrubbing = false;
 
@@ -318,9 +324,9 @@ function renderNowPlaying(state: PlayerSnapshot): void {
     album.hidden = !value;
   }
 
-  for (const count of root?.querySelectorAll('[data-mu-count]') ?? []) {
-    count.textContent = String(state.playlist?.songs.length ?? 0);
-  }
+  renderHeart?.();
+  const download = q<HTMLElement>('.mu-tools [data-action="download"]');
+  if (download) download.hidden = !state.song?.downloadable;
 
   stage?.classList.toggle('is-playing', state.playing);
   root?.classList.toggle('is-playing', state.playing);
@@ -359,7 +365,9 @@ function escapeAttr(value: string): string {
 
 function renderList(state: PlayerSnapshot): void {
   if (!listEl) return;
-  const songs = state.playlist?.songs ?? [];
+  if (onlyLiked && !getSession()) onlyLiked = false;
+  q('[data-mu-liked]')?.setAttribute('aria-pressed', String(onlyLiked));
+  const songs = onlyLiked ? likedSongs() : state.playlist?.songs ?? [];
   const keyword = activeFilter.trim().toLowerCase();
   const visible = keyword
     ? songs.filter((song) =>
@@ -367,7 +375,10 @@ function renderList(state: PlayerSnapshot): void {
       )
     : songs;
 
-  const key = `${state.playlistId}|${keyword}`;
+  for (const count of root?.querySelectorAll('[data-mu-count]') ?? []) {
+    count.textContent = String(visible.length);
+  }
+  const key = JSON.stringify([state.playlistId, keyword, onlyLiked && songs.map((song) => song.id)]);
   if (key === listKey) {
     // 只是换了当前播放的歌：更新高亮就行，别整块重画（避免打断悬停预览）
     for (const row of listEl.querySelectorAll<HTMLElement>('[data-song]')) {
@@ -381,7 +392,8 @@ function renderList(state: PlayerSnapshot): void {
   listKey = key;
 
   if (!visible.length) {
-    listEl.innerHTML = '<div class="ma-empty" style="margin-top:.5rem">没有匹配的歌</div>';
+    listEl.innerHTML = '<div class="mu-empty">' +
+      (onlyLiked && !songs.length ? '还没有喜欢的歌，点一下播放器的爱心试试' : '没有匹配的歌') + '</div>';
     return;
   }
 
@@ -412,6 +424,7 @@ function renderList(state: PlayerSnapshot): void {
 
 const portraitPhone = () => window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
 const desktopPlayer = window.matchMedia('(min-width: 1024px)');
+const portrait = window.matchMedia('(orientation: portrait)');
 
 function updateSongTitles(): void {
   if (!listEl?.clientWidth || !portraitPhone()) return;
@@ -1227,6 +1240,12 @@ function setFsStage(next: FsStage): void {
     btn.setAttribute('aria-label', label);
   }
   layoutFullscreenControls(desktop);
+  const tools = q('.mu-tools');
+  if (tools) {
+    if (next === 0 || (desktop && !portrait.matches)) q('.mu-subcontrols')?.prepend(tools);
+    else if (portrait.matches) q('.mu-now')?.append(tools);
+    else q('.mu-controls')?.prepend(tools);
+  }
   q('[data-mu-player-page]')?.toggleAttribute('inert', next >= 2);
   q('[data-mu-full-lyrics]')?.toggleAttribute('inert', !showingLyrics);
   q('[data-mu-fs-ctl]')?.toggleAttribute('inert', next === 3);
@@ -1273,6 +1292,7 @@ async function exitFullscreen(fromNative = false): Promise<void> {
   if (!root || fsStage === 0) return;
   const player = root;
   const scroll = fsScroll;
+  q<HTMLDialogElement>('[data-mu-actions]')?.close();
   fsScroll = null;
   sheet?.close();
   const side = q('[data-mu-side]');
@@ -1369,6 +1389,8 @@ function bind(): void {
   ];
 
   /* 播放控制 */
+  renderHeart = bindHeart(root.querySelector('[data-music-heart]')!, () => getState().songId);
+  bindSongActions(root, lyricsBySong);
   q<HTMLElement>('[data-mu-play]')?.addEventListener('click', () => toggle());
   q<HTMLElement>('[data-mu-prev]')?.addEventListener('click', () => prev());
   q<HTMLElement>('[data-mu-next]')?.addEventListener('click', () => next());
@@ -1455,6 +1477,11 @@ function bind(): void {
   }
 
   /* 搜索 */
+  q('[data-mu-liked]')?.addEventListener('click', async () => {
+    if (!onlyLiked && !await requireLikes()) return;
+    onlyLiked = !onlyLiked;
+    renderList(getState());
+  });
   filterInput?.addEventListener('input', () => {
     activeFilter = filterInput?.value ?? '';
     listKey = '';
@@ -1468,6 +1495,7 @@ function bind(): void {
 
     const playlistBtn = target.closest<HTMLElement>('[data-playlist]');
     if (playlistBtn?.dataset.playlist) {
+      onlyLiked = false;
       setPlaylist(playlistBtn.dataset.playlist, { autoplay: true });
       listKey = '';
       return;
@@ -1475,7 +1503,7 @@ function bind(): void {
 
     const songBtn = target.closest<HTMLElement>('[data-song]');
     if (songBtn?.dataset.song) {
-      playSong(songBtn.dataset.song);
+      playSong(songBtn.dataset.song, onlyLiked);
     }
   });
 
@@ -1530,13 +1558,16 @@ function bind(): void {
   if (!globalBound) {
     globalBound = true;
 
+    portrait.addEventListener('change', () => {
+      if (isMounted() && fsStage > 0) setFsStage(fsStage);
+    });
     desktopPlayer.addEventListener('change', () => {
       if (isMounted() && fsStage > 0) setFsStage(fsStage);
     });
 
     document.addEventListener('keydown', (event) => {
       if (!isMounted()) return;
-      if (sheet?.open) return;
+      if (sheet?.open || q<HTMLDialogElement>('[data-mu-actions]')?.open) return;
 
       if (event.key === 'Escape' && fsStage > 0) {
         event.preventDefault();
@@ -1667,6 +1698,8 @@ onBeforeSwap(() => {
   fsScroll = null;
   sheet?.close();
   sheet = null;
+  q<HTMLDialogElement>('[data-mu-actions]')?.close();
+  renderHeart = undefined;
   document.documentElement.classList.remove('mu-fs-lock');
   document.body.classList.remove('mu-fs-open');
   if (root && document.fullscreenElement === root) void releaseNativeFullscreen();

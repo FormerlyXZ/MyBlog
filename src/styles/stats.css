@@ -321,8 +321,48 @@
   max-width: 100%;
 }
 
-/* ---------- ① 四格概览指标 ---------- */
+/* ---------- 音乐排行与播放趋势 ---------- */
+.st-music-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0,1fr) repeat(2, minmax(3rem, 12%));
+  gap: .55rem;
+  padding: .85rem 1rem;
+  font-size: .85rem;
+  border-bottom: 1px solid var(--st-hairline-soft);
+  font-variant-numeric: tabular-nums;
+}
+.st-music-row span:nth-child(2) { overflow-wrap: anywhere; }
+.st-music-row span:nth-last-child(-n+2) { text-align: right; }
+a.st-music-row:hover { background: var(--st-hover-bg); }
+.st-music-trend {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  padding: 1.2rem .6rem;
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+}
+.st-music-trend div {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .4rem;
+  min-height: 10rem;
+}
+.st-music-trend span {
+  width: min(55%, 2.4rem);
+  min-height: 2px;
+  background: var(--st-past);
+  border-radius: 4px 4px 0 0;
+}
+.st-music-trend div:last-child span { background: var(--st-today); }
+@media (max-width: 640px) {
+  .st-music-trend div:nth-child(odd) time { visibility: hidden; }
+  .st-music-trend { font-size: .6rem; }
+  .st-music-trend time { white-space: nowrap; }
+}
 
+/* ---------- ① 四格概览指标 ---------- */
 [data-stats-page] .st-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

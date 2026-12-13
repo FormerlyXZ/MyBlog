@@ -11,6 +11,7 @@ const MUSIC_PATH = 'config/music.json';
 const MAX_AUDIO_BYTES = 90 * 1024 * 1024;
 
 interface DraftSong {
+  downloadable: boolean;
   id: string;
   title: string;
   artist: string;
@@ -117,6 +118,7 @@ function selectedPlaylist(): DraftPlaylist | undefined {
 function normalizeSong(raw: Record<string, unknown>): DraftSong {
   return {
     id: String(raw.id || uid('song')),
+    downloadable: raw.downloadable === true,
     title: String(raw.title ?? ''),
     artist: String(raw.artist ?? ''),
     album: String(raw.album ?? ''),
@@ -314,6 +316,7 @@ function openEditor(playlist: DraftPlaylist, song?: DraftSong): void {
   }
   for (const name of ['title', 'artist', 'album', 'lyrics'] as const) field(state, name).value = state.song[name];
   field(state, 'duration').value = state.song.duration ? String(Math.round(state.song.duration)) : '';
+  dialog.querySelector<HTMLInputElement>('[data-ma-download]')!.checked = state.song.downloadable;
   editorStatus(state, '');
   updateAssetPreview(state);
   dialog.showModal();
@@ -361,6 +364,7 @@ async function takeAudio(state: Editor, input: File | { url: string; name: strin
 
   state.song.audioFile = local ? (input.type === mime ? input : new File([input], name, { type: mime })) : undefined;
   state.song.src = local ? '' : input.url;
+  state.dialog.querySelector<HTMLInputElement>('[data-ma-download]')!.checked = false;
   state.audioName = name;
   state.remoteFile = undefined;
   state.tags = undefined;
@@ -434,6 +438,7 @@ async function submitEditor(state: Editor): Promise<void> {
     return;
   }
   song.duration = Math.max(0, Number(field(state, 'duration').value) || 0);
+  song.downloadable = dialog.querySelector<HTMLInputElement>('[data-ma-download]')!.checked;
   const source = song.audioFile || state.remoteFile;
 
   if (source && dialog.querySelector<HTMLInputElement>('[data-ma-compress]')?.checked) {
@@ -477,6 +482,7 @@ function payload(): string {
     cover: cover || undefined,
     songs: songs.map((song) => ({
       id: song.id, title: song.title.trim() || '未命名曲目', artist: song.artist.trim() || '未知艺术家',
+      downloadable: song.downloadable,
       album: song.album.trim() || undefined, src: song.src, cover: song.cover || undefined,
       duration: song.duration > 0 ? Math.round(song.duration) : undefined, lyrics: song.lyrics.trim() || undefined,
     })),

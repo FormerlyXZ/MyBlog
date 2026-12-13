@@ -18,6 +18,7 @@
  *   加上 is:inline 让每个图标自带 path，跨页也就安全了。
  */
 import { Icon } from 'astro-icon/components';
+import MusicHeart from './MusicHeart.astro';
 import { MUSIC, MUSIC_READY, toClientMusic, toScriptJson } from '../../utils/music';
 
 const payload = toScriptJson(toClientMusic(MUSIC));
@@ -89,6 +90,7 @@ const payload = toScriptJson(toClientMusic(MUSIC));
               点碟片开始播放
             </p>
           </div>
+          <MusicHeart />
           <div class="mp-eq shrink-0" aria-hidden="true">
             <span></span><span></span><span></span><span></span>
           </div>

@@ -7,6 +7,7 @@
  * · 响应式 SVG 根据真实容器宽度渲染（ResizeObserver），杜绝移动端溢出。
  */
 import { onBeforeSwap, onPageLoad } from './pageload';
+import { bindMusicStats } from './music-stats';
 import {
   ApiError,
   clearSession,
@@ -177,6 +178,7 @@ function initStatsPage(): void {
   const rankExpandAllBtn = page.querySelector<HTMLButtonElement>('[data-rank-expand-all]');
 
   if (!gate || !body || !trendStage || !bdStage || !rankList) return;
+  const musicStats = bindMusicStats(body, metaEl, () => renderAll());
 
   const catalog = readCatalog();
 
@@ -213,6 +215,7 @@ function initStatsPage(): void {
   };
 
   const showGate = (message = '需要登录站长 GitHub 账号才能查看统计。', withButton = true): void => {
+    musicStats.reset();
     gate.hidden = false;
     body.hidden = true;
     if (actionsEl) actionsEl.hidden = true;
@@ -1387,7 +1390,7 @@ function initStatsPage(): void {
     setPressedGroup('[data-bd-metric]', 'data-bd-metric', state.bdMetric);
     setPressedGroup('[data-rank-kind]', 'data-rank-kind', state.rankKind);
 
-    if (metaEl) {
+    if (metaEl && !musicStats.active()) {
       const time = new Date(data.generatedAt).toLocaleString('zh-CN');
       metaEl.textContent = `统计时间：${time}`;
     }
@@ -1414,7 +1417,7 @@ function initStatsPage(): void {
 
     try {
       const results = await Promise.all(batches.map((chunk) => fetchMeta(chunk)));
-      if (aborted) return;
+      if (aborted || state.payload !== data) return;
       let changed = false;
       for (const map of results) {
         for (const [path, info] of Object.entries(map)) {
@@ -1433,7 +1436,8 @@ function initStatsPage(): void {
   };
 
   const loadStats = async (): Promise<void> => {
-    if (!getSession()) {
+    const token = getSession()?.token;
+    if (!token) {
       showGate();
       return;
     }
@@ -1445,14 +1449,15 @@ function initStatsPage(): void {
 
     try {
       const data = await fetchStats();
-      if (aborted) return;
+      if (aborted || token !== getSession()?.token) return;
       state.payload = data;
       state.extraMeta = {};
       state.selectedDate = null;
       renderAll();
+      if (musicStats.active()) await musicStats.refresh();
       void hydrateMissingPosts(data);
     } catch (error) {
-      if (aborted) return;
+      if (aborted || token !== getSession()?.token) return;
       if (error instanceof ApiError && error.status === 403) {
         showGate(`${error.message}（请用站点所有者的 GitHub 账号登录）`, false);
       } else if (error instanceof ApiError && error.status === 401) {
@@ -1470,6 +1475,9 @@ function initStatsPage(): void {
   };
 
   currentReload = () => {
+    state.payload = null;
+    musicStats.reset();
+    body.hidden = true;
     if (page.isConnected) void loadStats();
   };
 
@@ -1627,6 +1635,7 @@ function initStatsPage(): void {
   }
 
   activeCleanup = () => {
+    musicStats.reset();
     aborted = true;
     window.clearTimeout(resizeTimer);
     observer?.disconnect();
