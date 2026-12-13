@@ -65,6 +65,8 @@ const PASSTHROUGH = new Set([
   'image/gif', // 动图，canvas 只留第一帧
   'image/svg+xml', // 矢量，栅格化反而变大且会糊
   'image/avif', // 已经比 webp 小，重编码是倒退
+  'image/x-icon', // 站点 favicon / 导航 .ico 图标
+  'image/vnd.microsoft.icon',
 ]);
 
 /* ------------------------------------------------------------------ */
@@ -173,20 +175,22 @@ function extFromType(type: string): string {
   const sub = type.split('/')[1] || 'bin';
   if (sub === 'jpeg') return 'jpg';
   if (sub === 'svg+xml') return 'svg';
+  if (sub === 'x-icon' || sub === 'vnd.microsoft.icon') return 'ico';
   if (sub === 'quicktime') return 'mov';
   return sub.replace(/[^a-z0-9]/gi, '');
 }
 
 /**
  * 压缩一张图。任何情况下都会返回可上传的结果：
- * 不该压的（GIF / SVG / 已经很小的 WebP）原样透传，压不动的抛明确错误。
+ * 不该压的（GIF / SVG / ICO / 已经很小的 WebP）原样透传，压不动的抛明确错误。
  */
 export async function compressImage(
   file: File,
   options: CompressOptions = {},
 ): Promise<ProcessedImage> {
   const opts = { ...DEFAULTS, ...options };
-  const type = (file.type || '').toLowerCase();
+  const rawType = (file.type || '').toLowerCase();
+  const type = !rawType && /\.ico$/i.test(file.name) ? 'image/x-icon' : rawType;
   const originalSize = file.size;
 
   /* ---- ① 不该压的：原样带走，只补一下宽高 ---- */

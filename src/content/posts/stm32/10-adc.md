@@ -2,7 +2,7 @@
 title: "第十章 ADC：逐次逼近、采样时间与多通道转换"
 description: "逐次逼近型 ADC 原理、ADC 结构框图、采样与转换时间、常规单通道转换、定时器触发与扫描模式。"
 date: 2026-10-25
-image: "/images/series/stm32/ch2/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/02-gpio/fig-01.webp"
 series: stm32
 seriesOrder: 10
 ---
@@ -12,22 +12,22 @@ seriesOrder: 10
 Analog（模拟信号）、Digital（数字信号）、Converter（转换器）  
 
 ### 单片机里的ADC模块
-![](/images/series/stm32/ch2/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-01.webp)
 
 ### 采样深度的概念
 采样深度：用多少位二进制数表示转换结果
 
-![](/images/series/stm32/ch10/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-02.webp)
 
 ### 逐次逼近型ADC简介
-![](/images/series/stm32/ch10/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-03.webp)
 
-![](/images/series/stm32/ch10/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-04.webp)
 
 ### 采样保持电路
-![](/images/series/stm32/ch10/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-05.webp)
 
-![](/images/series/stm32/ch10/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-06.webp)
 
 闭合开关：采样阶段
 
@@ -37,21 +37,21 @@ Analog（模拟信号）、Digital（数字信号）、Converter（转换器）
 
 ## 10.2 [ADC]ADC模块的结构框图
 
-![](/images/series/stm32/ch10/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-07.webp)
 
 ### ADC的多路复用
-![](/images/series/stm32/ch10/08.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-08.webp)
 
-![](/images/series/stm32/ch10/09.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-09.webp)
 
 ### 常规序列
-![](/images/series/stm32/ch10/10.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-10.webp)
 
 ### 注入序列
-![](/images/series/stm32/ch10/11.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-11.webp)
 
 ### 案例
-![](/images/series/stm32/ch10/12.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-12.webp)
 
 ## 10.3 [ADC]采样时间和转换时间
 
@@ -59,31 +59,31 @@ Analog（模拟信号）、Digital（数字信号）、Converter（转换器）
 若不改变初始设置，PCLK2 = 72MHz / 6 = 12MHz
 
 ### 转换时间的计算方法
-![](/images/series/stm32/ch10/13.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-13.webp)
 
 ### 采样时间和信号源内阻的关系
-![](/images/series/stm32/ch10/14.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-14.webp)
 
 ### 信号源内阻的计算方法
-![](/images/series/stm32/ch10/15.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-15.webp)
 
-![](/images/series/stm32/ch10/16.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-16.webp)
 
 ### 采样时间的计算方法
-![](/images/series/stm32/ch10/17.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-17.webp)
 
-![](/images/series/stm32/ch10/18.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-18.webp)
 
-![](/images/series/stm32/ch10/19.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-19.webp)
 
 ## 10.4 [ADC]常规单通道转换
 
-![](/images/series/stm32/ch10/20.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-20.webp)
 
-![](/images/series/stm32/ch10/21.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-21.webp)
 
 ### 初始化IO引脚
-![](/images/series/stm32/ch10/22.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-22.webp)
 
 ### 配置ADC的时钟
 ### ADC的编程接口
@@ -116,14 +116,14 @@ Analog（模拟信号）、Digital（数字信号）、Converter（转换器）
 ### 初始化ADC的基本参数
 一般使用右对齐
 
-![](/images/series/stm32/ch10/23.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-23.webp)
 
 ### 配置常规序列
-![](/images/series/stm32/ch10/24.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-24.webp)
 
 ### 闭合ADC的总开关
 ### 启动并读取转换结果
-![](/images/series/stm32/ch10/25.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-25.webp)
 
 #### 完整实验代码
 ```c
@@ -218,15 +218,15 @@ void App_OnBoardLED_Init(void)
 ## 10.5 [ADC]定时器触发
 
 ### 连接电路
-![](/images/series/stm32/ch10/26.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-26.webp)
 
-![](/images/series/stm32/ch10/27.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-27.webp)
 
 ### 初始化串口
-![](/images/series/stm32/ch10/28.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-28.webp)
 
 ### 配置定时器1的TRGO
-![](/images/series/stm32/ch10/29.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-29.webp)
 
 ### 注入序列的编程接口
 | **序号** | **分类** | **编程接口** | **作用** |
@@ -262,7 +262,7 @@ void App_OnBoardLED_Init(void)
 #### 配置注入序列
 #### 闭合总开关
 ### 读取并发送测量结果
-![](/images/series/stm32/ch10/30.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-30.webp)
 
 #### 完整实验代码
 ```c
@@ -395,15 +395,15 @@ void App_ADC_Init(void)
 
 ## 10.6 [ADC]扫描模式
 
-![](/images/series/stm32/ch10/31.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-31.webp)
 
-![](/images/series/stm32/ch10/32.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-32.webp)
 
-![](/images/series/stm32/ch10/33.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-33.webp)
 
-![](/images/series/stm32/ch10/34.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-34.webp)
 
-![](/images/series/stm32/ch10/35.webp)
+![](https://picture.melodyxz.top/posts/stm32/10-adc/fig-35.webp)
 
 #### 完整实验代码
 ```c

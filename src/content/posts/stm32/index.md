@@ -2,7 +2,7 @@
 title: "STM32 单片机学习笔记"
 description: "Keil STM32 学习笔记：从环境搭建、GPIO、串口、I2C、SPI 到中断、时钟、定时器与 ADC，一章一篇，带完整代码。"
 date: 2026-10-25
-image: "/covers/stm32-series.webp"
+image: "https://picture.melodyxz.top/covers/series-stm32.webp"
 categories: ["学习笔记"]
 tags: ["STM32", "嵌入式", "学习笔记", "单片机"]
 series: stm32

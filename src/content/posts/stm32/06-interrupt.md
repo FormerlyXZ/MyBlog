@@ -2,17 +2,17 @@
 title: "第六章 中断：概念、优先级与串口中断实验"
 description: "中断的概念、NVIC 中断优先级，以及用串口中断重写接收流程。"
 date: 2026-10-25
-image: "/images/series/stm32/ch6/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-01.webp"
 series: stm32
 seriesOrder: 6
 ---
 ## 6.1 [中断]中断的概念
 
 ### 中断的基本概念
-![](/images/series/stm32/ch6/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-01.webp)
 
 ### 中断编程举例
-![](/images/series/stm32/ch6/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-02.webp)
 
 #### 闪灯程序
 
@@ -22,19 +22,19 @@ seriesOrder: 6
 用数字表示中断的紧急程度
 
 ### 中断优先级的表示方法
-![](/images/series/stm32/ch6/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-03.webp)
 
-![](/images/series/stm32/ch6/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-04.webp)
 
 ### 抢占优先级与中断嵌套
 中断嵌套：更高优先级的中断打断正在执行的中断
 
 ### 子占优先级与中断排队
-![](/images/series/stm32/ch6/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-05.webp)
 
 中段排队：优先级相仿时，等待前一个中断执行完，再处理新中断
 
-![](/images/series/stm32/ch6/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-06.webp)
 
 ### 练习题
 
@@ -42,7 +42,7 @@ seriesOrder: 6
 
 ### 编写闪灯代码
 
-![](/images/series/stm32/ch6/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/06-interrupt/fig-07.webp)
 
 #### 实验代码
 

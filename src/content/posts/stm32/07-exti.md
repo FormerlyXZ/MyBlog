@@ -2,7 +2,7 @@
 title: "第七章 EXTI：外部中断原理与按钮实验"
 description: "EXTI 外部中断的工作原理、AFIO 与 EXTI 配置，并用外部中断重做按钮实验。"
 date: 2026-10-25
-image: "/images/series/stm32/ch7/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/07-exti/fig-01.webp"
 series: stm32
 seriesOrder: 7
 ---
@@ -11,24 +11,24 @@ seriesOrder: 7
 EXTI：外部中断和事件控制器，捕捉输入信号的变换，并产生中断
 
 ### EXTI 模块简介
-![](/images/series/stm32/ch7/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/07-exti/fig-01.webp)
 
 ### EXTI 应用举例
-![](/images/series/stm32/ch7/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/07-exti/fig-02.webp)
 
 ### 线的概念
-![](/images/series/stm32/ch7/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/07-exti/fig-03.webp)
 
 ### 线的内部结构
-![](/images/series/stm32/ch7/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/07-exti/fig-04.webp)
 
-![](/images/series/stm32/ch7/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/07-exti/fig-05.webp)
 
 ## 7.2 [EXTI]按钮实验
 
 ### 搭建电路
 
-![](/images/series/stm32/ch7/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/07-exti/fig-06.webp)
 
 ### 分配 EXTI 线
 

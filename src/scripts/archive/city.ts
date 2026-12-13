@@ -9,6 +9,7 @@
  * 场景装配全部走 src/scripts/archive/world/，这里不重复加载逻辑。
  */
 import * as THREE from 'three';
+import { corsMediaUrl } from '../../utils/media';
 import { createWater } from './water';
 import { createWorld, UNITS } from './world/index';
 import { applyTimeAt, hourToSlider, type TimePreset } from './world/lighting';
@@ -275,14 +276,20 @@ function paintingTexture(post: Post, index: number): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   // 封面异步载入后重绘（与现网一致：先出字形，再补封面）
+  // 跨域图床地址必须带 crossOrigin + CORS 缓存标，否则画进 canvas 后 WebGL 上传纹理会报 SecurityError
   if (post.cover) {
     const img = new Image();
     img.decoding = 'async';
+    if (/^https?:\/\//i.test(post.cover)) img.crossOrigin = 'anonymous';
     img.onload = () => {
-      drawPoster(c, post, index, img);
-      t.needsUpdate = true;
+      try {
+        drawPoster(c, post, index, img);
+        t.needsUpdate = true;
+      } catch {
+        /* 兜底：跨域被拒时保留已绘制的文字海报，不中断 WebGL 渲染 */
+      }
     };
-    img.src = post.cover;
+    img.src = corsMediaUrl(post.cover);
   }
   return t;
 }

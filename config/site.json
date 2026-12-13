@@ -10,13 +10,13 @@
     "dateFormat": "ddd YYYY年MM月DD日",
     "banner": {
       "images": [
-        "/banner/banner-profile.jpg",
-        "/banner/1792770444454-small-memory-lp-1920x1080.jpg",
-        "/banner/1792770453860-anime-girl-surrounded-by-butterflies-9t-1920x1080.jpg",
-        "/banner/1792770462451-anime-girl-on-rowboat-under-the-milky-way-33-1920x1080.jpg",
-        "/banner/1792770471894-celestial-embrace-milky-way-over-mountain-lake-np-1920x1080.jpg",
-        "/banner/1792770478786-wallhaven-d8vvlo.png",
-        "/banner/1792770489830-wallhaven-8g8pxo.png"
+        "https://picture.melodyxz.top/covers/banner-01-profile.webp",
+        "https://picture.melodyxz.top/covers/banner-02-small-memory.webp",
+        "https://picture.melodyxz.top/covers/banner-03-butterflies.webp",
+        "https://picture.melodyxz.top/covers/banner-04-rowboat-milkyway.webp",
+        "https://picture.melodyxz.top/covers/banner-05-mountain-lake.webp",
+        "https://picture.melodyxz.top/covers/banner-06-wallhaven-d8vvlo.webp",
+        "https://picture.melodyxz.top/covers/banner-07-wallhaven-8g8pxo.webp"
       ],
       "interval": 8000,
       "fit": "adapt",
@@ -36,7 +36,7 @@
   "user": {
     "name": "FormerlyXZ",
     "description": "Ciallo～(∠・ω<)⌒★",
-    "avatar": "/1793011163038--.jpg",
+    "avatar": "https://picture.melodyxz.top/brand/site-avatar.webp",
     "site": "https://www.melodyxz.top",
     "social": [
       {

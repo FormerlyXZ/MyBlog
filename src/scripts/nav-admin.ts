@@ -16,7 +16,8 @@
 import { onPageLoad } from './pageload';
 import { getEditSession, onEditAuthChange, showToast } from '../utils/site';
 import { getFile, putFile } from '../utils/github';
-import { uploadImage } from '../utils/media';
+import { navLogoName, uploadImage } from '../utils/media';
+import { openMediaDialog } from './media-dialog';
 import { registerPanelWriter, setPanelStatus } from './panel-save';
 
 const NAV_PATH = 'config/navigation.json';
@@ -127,6 +128,7 @@ function itemHtml(item: NavItem, gi: number, ii: number, total: number): string 
           <label>图标图片地址 <input class="input-pill" data-nav-field="logo" ${coords} value="${logo}"></label>
           <label>备用 Iconify 图标 <input class="input-pill" data-nav-field="icon" ${coords} value="${escapeHtml(item.icon ?? '')}" placeholder="ri:github-line"></label>
           <button type="button" class="btn-pill" data-nav-act="item-upload" ${coords}>上传图标</button>
+          <button type="button" class="btn-pill" data-nav-act="item-library" ${coords}>从图床选</button>
           <button type="button" class="btn-pill ma-danger" data-nav-act="item-del" ${coords}>移除链接</button>
         </div>
       </details>
@@ -303,7 +305,7 @@ async function uploadLogo(file: File, gi: number, ii: number): Promise<void> {
   try {
     const uploaded = await uploadImage(file, {
       folder: 'brand',
-      name: `${item.name || 'site'}-logo`,
+      name: navLogoName(item.url, item.name),
       maxSide: 512,
       quality: 0.86,
       targetBytes: 120 * 1024,
@@ -396,6 +398,24 @@ function bindDelegates(): void {
         pendingUpload = { gi, ii };
         const input = document.querySelector<HTMLInputElement>('[data-nav-file]');
         input?.click();
+      } else if (action === 'item-library') {
+        if (!getEditSession()) {
+          showToast('请先授权');
+          return;
+        }
+        const item = groups[gi]?.items[ii];
+        if (!item) return;
+        void openMediaDialog({
+          mode: 'pick',
+          folder: 'brand',
+          hint: '选一张作为站点图标',
+        }).then((picked) => {
+          if (!picked) return;
+          item.logo = picked.url;
+          markDirty();
+          render();
+          showToast('图标已选好，别忘了点「提交更改」');
+        });
       }
     },
     true,

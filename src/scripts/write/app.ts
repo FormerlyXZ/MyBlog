@@ -2176,6 +2176,37 @@ function bindDialog(): void {
   });
 
   dInput('[data-wx-d-image]')?.addEventListener('input', updateCoverThumb);
+  const coverFileInput = $<HTMLInputElement>('[data-wx-d-cover-file]');
+  $('[data-wx-d-cover-upload]')?.addEventListener('click', () => {
+    if (!isAuthed()) {
+      showToast('请先用 GitHub 授权');
+      return;
+    }
+    coverFileInput?.click();
+  });
+  coverFileInput?.addEventListener('change', async () => {
+    const file = coverFileInput.files?.[0];
+    coverFileInput.value = '';
+    if (!file) return;
+    if (!isAuthed()) {
+      showToast('请先用 GitHub 授权');
+      return;
+    }
+    showToast('正在压缩并上传封面…');
+    try {
+      const { coverImageName, uploadImage } = await import('../../utils/media');
+      const result = await uploadImage(file, {
+        folder: 'covers',
+        name: coverImageName(readDialogMeta()),
+      });
+      const imageEl = dInput('[data-wx-d-image]');
+      if (imageEl) imageEl.value = result.url;
+      updateCoverThumb();
+      showToast('封面已上传到图床 covers/');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '封面上传失败');
+    }
+  });
   $('[data-wx-d-cover-pick]')?.addEventListener('click', async () => {
     if (!isAuthed()) {
       showToast('请先用 GitHub 授权');
@@ -2226,10 +2257,16 @@ async function pickAndInsert(folder: 'posts' | 'files'): Promise<void> {
   const editor = ensureEditable();
   if (!editor) return;
 
+  let targetFolder: string = folder;
+  if (folder === 'posts') {
+    const { postMediaFolder } = await import('../../utils/media');
+    targetFolder = postMediaFolder(state.current?.meta);
+  }
+
   const picked = await openMediaDialog({
     mode: 'insert',
-    folder,
-    hint: folder === 'posts' ? '选图插入正文' : '选附件插入正文',
+    folder: targetFolder,
+    hint: folder === 'posts' ? '选图插入正文（按当前文章归类）' : '选附件插入正文',
   });
   if (!picked) return;
 
@@ -2509,10 +2546,14 @@ function bindEditor(): void {
    ============================================================ */
 
 async function uploadDroppedFile(file: File): Promise<MediaFile | null> {
-  const { uploadImage, uploadFile } = await import('../../utils/media');
+  const { postImageName, postMediaFolder, uploadFile, uploadImage } = await import('../../utils/media');
+  const meta = state.current?.meta;
 
   if (file.type.startsWith('image/')) {
-    const result = await uploadImage(file, { folder: 'posts' });
+    const result = await uploadImage(file, {
+      folder: postMediaFolder(meta),
+      name: postImageName(file.name, meta),
+    });
     return {
       key: result.key,
       name: result.key.split('/').pop() ?? result.key,

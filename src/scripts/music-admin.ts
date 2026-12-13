@@ -224,6 +224,7 @@ function render(): void {
     <label>简介<input class="input-pill" data-ma-playlist-field="description" value="${escapeHtml(playlist.description)}"></label>
     <div class="ma-editor__actions">
       <button type="button" class="btn-pill" data-ma-playlist-cover>上传歌单封面</button>
+      <button type="button" class="btn-pill" data-ma-playlist-cover-pick>从图床选</button>
       <input type="file" accept="image/*" data-ma-playlist-file hidden>
       <button type="button" class="btn-pill ma-danger" data-ma-remove-playlist>删除歌单</button>
     </div>
@@ -615,6 +616,20 @@ function bindRoot(section: HTMLElement): void {
       }
     }
     if (target.closest('[data-ma-playlist-cover]')) q<HTMLInputElement>('[data-ma-playlist-file]')?.click();
+    if (target.closest('[data-ma-playlist-cover-pick]')) {
+      void openMediaDialog({
+        mode: 'pick',
+        folder: 'music',
+        kind: 'image',
+        hint: '选一张歌单封面',
+      }).then((picked) => {
+        if (!picked) return;
+        playlist.cover = picked.url;
+        playlist.coverFile = undefined;
+        markDirty();
+        render();
+      });
+    }
     if (target.closest('[data-ma-remove-playlist]') && window.confirm(`删除「${playlist.name}」及歌单里的歌曲？`)) {
       playlists = playlists.filter((list) => list !== playlist);
       markDirty();

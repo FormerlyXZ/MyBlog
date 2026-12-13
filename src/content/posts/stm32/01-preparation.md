@@ -2,7 +2,7 @@
 title: "第一章 准备：环境搭建与芯片认识"
 description: "Keil MDK 环境搭建、STM32F103 的基本信息与引脚分布，第一个程序跑通。"
 date: 2026-10-25
-image: "/images/series/stm32/ch1/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/01-preparation/fig-01.webp"
 series: stm32
 seriesOrder: 1
 ---
@@ -12,11 +12,11 @@ seriesOrder: 1
 
 ### 搭建电路
 
-![](/images/series/stm32/ch1/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-01.webp)
 
 ### [keil]编写程序
 
-![](/images/series/stm32/ch1/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-02.webp)
 
 #### 实验代码
 
@@ -49,7 +49,7 @@ int main(void)
 
 ### 运用下载器
 
-![](/images/series/stm32/ch1/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-03.webp)
 
 连接好下载器后，在keil界面点击download下载按钮，将程序（需要提前编译好）下载到单片机上。
 
@@ -82,7 +82,7 @@ int main(void)
 
 ## 安装keil5
 
-![](/images/series/stm32/ch1/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-04.webp)
 
 ### 百度网盘文件地址
 
@@ -102,7 +102,7 @@ STM32：ST公司生产的32位单片机的统称
 ## 作用/角色
 起控制器的功能
 
-![](/images/series/stm32/ch1/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-05.webp)
 
 ## 芯片型号
 芯片上包含STM32的型号
@@ -128,17 +128,17 @@ T 封装类型（焊盘形状） T=LQFP
 
 LQFP48引脚分布图
 
-![](/images/series/stm32/ch1/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-06.webp)
 
 ### 引脚编号规则
 
 
-![](/images/series/stm32/ch1/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-07.webp)
 
 ---
 
 ### 特殊引脚的功能和作用
-![](/images/series/stm32/ch1/08.webp)
+![](https://picture.melodyxz.top/posts/stm32/01-preparation/fig-08.webp)
 
 #### VDD
 VDD - 供电（接3.3V）

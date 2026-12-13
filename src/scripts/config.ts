@@ -344,7 +344,7 @@ function renderBannerImages(): void {
     thumb.loading = 'lazy';
     thumb.src = asString(raw);
 
-    const pathInput = makeInput('图片路径，如 /banner/xxx.jpg', asString(raw));
+    const pathInput = makeInput('图片地址，如 https://picture.melodyxz.top/covers/…', asString(raw));
     pathInput.classList.add('config-banner-row__path');
     pathInput.addEventListener('input', () => {
       list[index] = pathInput.value;
@@ -430,8 +430,17 @@ async function uploadImage(file: File, dir: string, baseName = 'image'): Promise
   return result.url;
 }
 
-/** 上传目录里用哪个名字兜底：取配置路径最后一段（user.avatar → avatar） */
+/** 站点配置图片字段 → 规范化图床基名 */
+const SITE_MEDIA_NAMES: Record<string, string> = {
+  'site.titleImage': 'site-logo',
+  'site.favicon': 'site-favicon',
+  'user.avatar': 'site-avatar',
+  'footer.mpsLogo': 'site-mps-logo',
+};
+
+/** 上传目录里用哪个名字兜底：优先使用站点媒体规范名，其余取路径末段 */
 function uploadBaseName(path: string): string {
+  if (SITE_MEDIA_NAMES[path]) return SITE_MEDIA_NAMES[path];
   const last = path.split('.').pop() ?? '';
   const cleaned = last.replace(/[^\w-]+/g, '').toLowerCase();
   return cleaned || 'image';

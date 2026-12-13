@@ -668,8 +668,10 @@ const manifestJson = JSON.stringify(manifest).replace(/</g, '\\u003c');
                 data-wx-d-image
                 placeholder="https://picture.melodyxz.top/covers/…"
               />
+              <button type="button" class="wx-mini" data-wx-d-cover-upload>上传</button>
               <button type="button" class="wx-mini" data-wx-d-cover-pick>图床</button>
               <button type="button" class="wx-mini" data-wx-d-cover-clear>清除</button>
+              <input type="file" accept="image/*" hidden data-wx-d-cover-file />
             </div>
           </div>
 

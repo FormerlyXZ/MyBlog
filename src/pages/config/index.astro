@@ -253,12 +253,23 @@ const fitOptions = [
                   dir="public/brand"
                   shape="wide"
                 />
-                {/* 浏览器标签上的小图标，SVG 或 32×32 PNG */}
+                {/* 浏览器标签上的小图标，SVG / ICO 或 32×32 PNG */}
                 <ConfigImage
                   path="site.favicon"
                   label="站点图标"
                   value={site.favicon}
-                  dir="public"
+                  dir="public/brand"
+                  shape="square"
+                />
+              </ConfigSection>
+
+              <ConfigSection title="页脚备案图标">
+                {/* 公安联网备案小图标；支持直传图床 brand/ 或保留站内路径 */}
+                <ConfigImage
+                  path="footer.mpsLogo"
+                  label="备案图标"
+                  value={SITE_CONFIG.footer.mpsLogo}
+                  dir="public/brand"
                   shape="square"
                 />
               </ConfigSection>
@@ -272,7 +283,7 @@ const fitOptions = [
                   建议正方形 640×640 以上；提交后约 1 分钟生效，
                   如果还是旧头像就硬刷新（Ctrl / ⌘ + Shift + R）。
                 */}
-                <ConfigImage path="user.avatar" label="头像" value={user.avatar} dir="public" shape="square" />
+                <ConfigImage path="user.avatar" label="头像" value={user.avatar} dir="public/brand" shape="square" />
                 {/* About 页的大字、动态卡片昵称、页脚署名、文章许可说明都用它 */}
                 <ConfigField path="user.name" label="昵称" value={user.name} placeholder="FormerlyXZ" />
                 {/* 个人卡上那行渐变彩字 */}
@@ -329,8 +340,8 @@ const fitOptions = [
                         <span>从图床选</span>
                       </button>
                       <input type="file" accept="image/*" multiple hidden data-banner-upload-input />
-                      {/* 也可以直接填路径：/banner/xxx.jpg */}
-                      <input class="input-pill w-52" data-banner-new-path placeholder="/banner/xxx.jpg" />
+                      {/* 也可以直接填图床地址 */}
+                      <input class="input-pill w-52" data-banner-new-path placeholder="https://picture.melodyxz.top/covers/…" />
                       <button type="button" class="btn-pill" data-banner-add-path>添加</button>
                     </div>
                     {/* 压缩后存图床 covers/，不进仓库；建议横图 16:9 或更宽，单张 300KB 以内 */}
@@ -711,7 +722,7 @@ const fitOptions = [
                   <p class="na-empty">读取中…</p>
                 </div>
 
-                <input type="file" accept="image/*" hidden data-nav-file />
+                <input type="file" accept="image/*,.ico" hidden data-nav-file />
               </div>
             </div>
 

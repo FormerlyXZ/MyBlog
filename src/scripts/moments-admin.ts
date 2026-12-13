@@ -1613,7 +1613,6 @@ async function publish(): Promise<void> {
     const existing = await readMoments();
     const ids = new Set(existing.map((item) => item.id));
     const id = state.editing ?? newMomentId(ids);
-    const stamp = Date.now().toString(36);
 
     const changes: FileChange[] = [];
     const images: MomentImage[] = [];
@@ -1635,8 +1634,10 @@ async function publish(): Promise<void> {
       });
 
     // ---- 图片：全部传到图床（R2），不进仓库 ----
-    // 老的沿原地址（可能是图床 URL，也可能是 /images/moments/ 这种仓库里的老路径）
-    const pending = ordered.filter((entry) => !entry.image.src && entry.image.file);
+    // 统一命名：<id>-<序号2位>-<YYYYMMDD>-<4位随机>.webp
+    const pending = ordered
+      .map((entry, slot) => ({ ...entry, slot }))
+      .filter((entry) => !entry.image.src && entry.image.file);
     const uploadedImages = new Map<number, { url: string; width: number; height: number }>();
     let imageDone = 0;
     const queue = [...pending];
@@ -1646,8 +1647,10 @@ async function publish(): Promise<void> {
         if (!task) return;
         const file = task.image.file;
         if (!file) continue;
+        const seq = String(task.slot + 1).padStart(2, '0');
         const result = await uploadImage(file, {
           folder: 'moments',
+          name: `${id}-${seq}`,
           maxSide: 1600,
           quality: 0.82,
           targetBytes: 260 * 1024,
@@ -1725,9 +1728,9 @@ async function publish(): Promise<void> {
         const videoResult = await withRetry(() =>
           uploadBlob(
             new Blob([encoded.buffer], { type: videoMime(encoded.ext) }),
-            buildMediaKey('videos', `${id}-${stamp}`, encoded.ext),
+            buildMediaKey('videos', id, encoded.ext),
             {
-              name: `${id}-${stamp}.${encoded.ext}`,
+              name: `${id}.${encoded.ext}`,
               onProgress: (info) => {
                 setVideoProgress(0.98 + (info.percent ?? 0) / 500, '上传视频…');
               },
@@ -1739,8 +1742,8 @@ async function publish(): Promise<void> {
         if (encoded.poster) {
           const posterBlob = new Blob([encoded.poster.buffer], { type: 'image/jpeg' });
           const posterResult = await withRetry(() =>
-            uploadBlob(posterBlob, buildMediaKey('videos', `${id}-${stamp}-cover`, 'jpg'), {
-              name: `${id}-${stamp}-cover.jpg`,
+            uploadBlob(posterBlob, buildMediaKey('videos', `${id}-cover`, 'jpg'), {
+              name: `${id}-cover.jpg`,
               width: encoded.width,
               height: encoded.height,
             }),

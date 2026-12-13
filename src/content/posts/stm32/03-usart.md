@@ -2,7 +2,7 @@
 title: "第三章 串口：通信协议与 USART 收发"
 description: "串口通信协议、USART 模块用法、IO 引脚初始化、发送与接收数据、格式化打印与常用功能封装。"
 date: 2026-10-25
-image: "/images/series/stm32/ch3/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/03-usart/fig-01.webp"
 series: stm32
 seriesOrder: 3
 ---
@@ -10,13 +10,13 @@ seriesOrder: 3
 
 串口 - 通信接口 - 用于传输数据
 
-![](/images/series/stm32/ch3/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-01.webp)
 
 数据发送的格式，称为通信协议，只有 发送方 和 接收方 的数据格式相同时，数据才可以被接收。
 
-![](/images/series/stm32/ch3/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-02.webp)
 
-![](/images/series/stm32/ch3/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-03.webp)
 
 ##### 帧组成部分
 + **空闲**：通信线路无数据传输时的状态，通常为高电平。
@@ -33,15 +33,15 @@ seriesOrder: 3
 
 用于接收和发送信息
 
-![](/images/series/stm32/ch2/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-01.webp)
 
 ### USART的基本用法
 
-![](/images/series/stm32/ch3/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-05.webp)
 
 ### 移位寄存器和串并转换
 
-![](/images/series/stm32/ch3/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-06.webp)
 
 串并转换
 
@@ -50,7 +50,7 @@ seriesOrder: 3
 
 ### 数据帧格式的设置方法
 
-![](/images/series/stm32/ch3/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-07.webp)
 
 ### 波特率的设置方法
 
@@ -78,7 +78,7 @@ seriesOrder: 3
 
 UART 模块会根据波特率产生相关的状态标志（如发送完成 TC、接收缓冲区非空 RxNE、校验错误 PE、帧错误 FE、噪声错误 NE、溢出错误 ORE），这些标志可触发中断，用于通知 CPU 数据传输的状态。
 
-![](/images/series/stm32/ch3/08.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-08.webp)
 
 ### 编程接口
 
@@ -186,11 +186,11 @@ int main(void)
 
 STM32 提供**复用功能重映射**机制，当 USART1 的默认通信引脚（PA9/Tx、PA10/Rx）被 GPIO、其他外设（如 TIM1、SPI1）占用时，可通过配置将 USART1 的 Tx/Rx 功能转移到**备用引脚**，保证串口通信正常。上述重映射引脚（PB6/PB7）仅适用于 LQFP48 封装的 STM32（如 F103C8T6），其他封装（如 LQFP64）需查阅对应数据手册
 
-![](/images/series/stm32/ch3/09.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-09.webp)
 
 ### 重映射表
 
-![](/images/series/stm32/ch3/10.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-10.webp)
 
 ### IO配置表
 
@@ -333,7 +333,7 @@ int main(void)
 
 ## 3.4 [串口]发送数据
 
-![](/images/series/stm32/ch3/11.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-11.webp)
 
 ### TxE标志位
 
@@ -583,11 +583,11 @@ void My_USART_SendBytes(USART_TypeDef *USARTx, uint8_t *pData, uint16_t Size)
 
 #### 连接电路
 
-![](/images/series/stm32/ch3/12.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-12.webp)
 
 #### 下载串口调试助手
 
-![](/images/series/stm32/ch3/13.webp)
+![](https://picture.melodyxz.top/posts/stm32/03-usart/fig-13.webp)
 
 ## 3.5 [串口]格式化打印字符串
 

@@ -15,6 +15,8 @@
  * ============================================================
  */
 
+import { corsMediaUrl } from '../utils/media';
+
 export interface Palette {
   hue: number;
   base: string;
@@ -171,6 +173,7 @@ export function applyCoverPalette(el: HTMLElement, url: string): void {
 
   const img = new Image();
   img.decoding = 'async';
+  if (/^https?:\/\//i.test(url)) img.crossOrigin = 'anonymous';
   img.onload = () => {
     let palette: Palette | null = null;
     try {
@@ -185,5 +188,5 @@ export function applyCoverPalette(el: HTMLElement, url: string): void {
     paletteCache.set(url, null);
     if (el.dataset.paletteUrl === url) writePalette(el, null);
   };
-  img.src = url;
+  img.src = corsMediaUrl(url);
 }

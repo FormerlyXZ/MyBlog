@@ -30,7 +30,7 @@ MEDIA_PUBLIC_BASE = "https://picture.melodyxz.top"
 MEDIA_MAX_IMAGE_BYTES = "20971520"   # 20MB
 MEDIA_MAX_OTHER_BYTES = "94371840"   # 90MB
 # 默认文件夹（新建媒体库时预置这几个，逗号分隔，留空则不预置）
-MEDIA_FOLDERS = "posts,covers,moments,gallery,music,files"
+MEDIA_FOLDERS = "covers,posts,moments,videos,gallery,music,brand,files"
 
 # 点赞数 / 阅读数 / 统计都存在这个 KV 里
 # 先执行：npx wrangler kv namespace create BLOG_KV

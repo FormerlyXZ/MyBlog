@@ -2,7 +2,7 @@
 title: "第九章 定时器：时基单元、PWM 与输入捕获"
 description: "时基单元与自制延迟函数、输出比较与呼吸灯、输入捕获、超声波测距、从模式控制器、PWM 参数测量。"
 date: 2026-10-25
-image: "/images/series/stm32/ch9/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/09-timer/fig-01.webp"
 series: stm32
 seriesOrder: 9
 ---
@@ -16,21 +16,21 @@ seriesOrder: 9
 | 高级定时器 | TIM1/TIM8 | 含通用定时器所有功能，新增死区控制、互补输出、刹车 / 断路、三相 PWM | APB2 | 工业电机驱动、大功率变频器、硬件保护场景 |
 
 
-![](/images/series/stm32/ch9/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-01.webp)
 
 ### 时基单元的基本结构
-![](/images/series/stm32/ch9/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-02.webp)
 
 ### 上计数、下计数和中心对齐
-![](/images/series/stm32/ch9/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-03.webp)
 
 ### 时钟的来源
-![](/images/series/stm32/ch9/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-04.webp)
 
-![](/images/series/stm32/ch9/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-05.webp)
 
 ### 寄存器预加载
-![](/images/series/stm32/ch9/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-06.webp)
 
 + **核心结构**：寄存器分为**影子寄存器**（软件写入目标）和**活动寄存器**（硬件实际生效的寄存器）
 + **写入与生效流程**：
@@ -43,10 +43,10 @@ seriesOrder: 9
 
 ## 9.2 [定时器]自制延迟函数
 
-![](/images/series/stm32/ch9/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-07.webp)
 
 ### 获取单片机的当前时间
-![](/images/series/stm32/ch9/08.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-08.webp)
 
 
 
@@ -215,51 +215,51 @@ void App_OnBoardLED_Init(void)
 当定时器的计数器（CNT）值与捕获 / 比较寄存器（CCR）的值相等时，自动执行预设的**输出动作**（如电平翻转、置高 / 置低）或触发**中断 / DMA 请求**。  
 
 ### 基本工作原理（PWM）
-![](/images/series/stm32/ch9/09.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-09.webp)
 
-![](/images/series/stm32/ch9/10.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-10.webp)
 
 ### 8种工作模式
-![](/images/series/stm32/ch9/11.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-11.webp)
 
-![](/images/series/stm32/ch9/12.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-12.webp)
 
 ### 互补输出
-![](/images/series/stm32/ch9/13.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-13.webp)
 
 ### 极性选择
-![](/images/series/stm32/ch9/14.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-14.webp)
 
 ## 9.4 [定时器]呼吸灯实验
 
 ### 呼吸灯原理
-![](/images/series/stm32/ch9/15.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-15.webp)
 
 ### 初始化IO引脚
-![](/images/series/stm32/ch9/16.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-16.webp)
 
-![](/images/series/stm32/ch9/17.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-17.webp)
 
 注意第一排上的排针要在同一排上
 
-![](/images/series/stm32/ch9/18.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-18.webp)
 
 长脚为正极
 
-![](/images/series/stm32/ch9/19.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-19.webp)
 
 ### 配置时基单元
-![](/images/series/stm32/ch9/20.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-20.webp)
 
 ### 配置输出比较的参数
 需要手动加载 自动重装寄存器ARR，预分频器PSC和重复计数器RCR 自动加载。
 
-![](/images/series/stm32/ch9/21.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-21.webp)
 
 ### 改变PWM占空比
 需要手动加载 比较寄存器x CCRx
 
-![](/images/series/stm32/ch9/22.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-22.webp)
 
 #### 完整实验代码
 ```c
@@ -348,15 +348,15 @@ void App_PWM_Init(void)
 ## 9.5 [定时器]输入捕获
 
 ### 输入捕获的基本原理
-![](/images/series/stm32/ch9/23.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-23.webp)
 
 ### 输入捕获的内部结构
-![](/images/series/stm32/ch9/24.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-24.webp)
 
 ### 输入滤波
 输入滤波：滤除输入信号的噪音
 
-![](/images/series/stm32/ch9/25.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-25.webp)
 
 ### 边沿检测
 检测输入信号的变化边沿（上升沿 / 下降沿）
@@ -364,32 +364,32 @@ void App_PWM_Init(void)
 ### 信号选择
 复用器（TRC，直接，间接）
 
-![](/images/series/stm32/ch9/26.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-26.webp)
 
 ### 分频器
-![](/images/series/stm32/ch9/27.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-27.webp)
 
 ## 9.6 [定时器]超声波测距实验
 
 ### HCSR-04模块的使用方法
-![](/images/series/stm32/ch9/28.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-28.webp)
 
-![](/images/series/stm32/ch9/29.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-29.webp)
 
 ### 搭建电路
-![](/images/series/stm32/ch9/30.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-30.webp)
 
-![](/images/series/stm32/ch9/31.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-31.webp)
 
 ### 梳理思路
-![](/images/series/stm32/ch9/32.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-32.webp)
 
-![](/images/series/stm32/ch9/33.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-33.webp)
 
 ### 初始化时基单元
-![](/images/series/stm32/ch9/34.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-34.webp)
 
-![](/images/series/stm32/ch9/35.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-35.webp)
 
 ### 初始化输入捕获
 #### TIM_ICInit
@@ -399,7 +399,7 @@ void TIM_ICInit(TIM_TypeDef* TIMx, TIM_ICInitTypeDef* TIM_ICInitStruct);
 ```
 
 ### 编程
-![](/images/series/stm32/ch9/36.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-36.webp)
 
 #### 完整实验代码
 ```c
@@ -545,47 +545,47 @@ void App_HCSR04_Init(void)
 ## 9.7 [定时器]从模式控制器
 
 ### 从模式控制器的概念
-![](/images/series/stm32/ch9/37.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-37.webp)
 
-![](/images/series/stm32/ch9/38.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-38.webp)
 
 ### 8种从模式
-![](/images/series/stm32/ch9/39.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-39.webp)
 
 ### 8种主模式
-![](/images/series/stm32/ch9/40.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-40.webp)
 
 ### 定时器同时启停案例
-![](/images/series/stm32/ch9/41.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-41.webp)
 
 ### 定时器级联案例
-![](/images/series/stm32/ch9/42.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-42.webp)
 
 ## 9.8 [定时器]PWM参数测量原理
 
 PWM信号：周期恒定，占空比可调节
 
 ### 参考手册的定时器结构框图
-![](/images/series/stm32/ch9/43.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-43.webp)
 
-![](/images/series/stm32/ch9/37.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-37.webp)
 
 ### 输入捕获节点的名字
-![](/images/series/stm32/ch9/45.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-45.webp)
 
 ### TRGI的来源
-![](/images/series/stm32/ch9/46.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-46.webp)
 
 ### PWM参数测量原理
-![](/images/series/stm32/ch9/47.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-47.webp)
 
 ## 9.9 [定时器]PWM参数测量实验
 
 ### 实验原理
-![](/images/series/stm32/ch9/48.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-48.webp)
 
 ### 产生PWM信号
-![](/images/series/stm32/ch9/49.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-49.webp)
 
 #### 呼吸灯实验
 ```c
@@ -692,7 +692,7 @@ void App_TIM3_Init(void)
 ### 初始化时基单元
 TIM1
 
-![](/images/series/stm32/ch9/50.webp)
+![](https://picture.melodyxz.top/posts/stm32/09-timer/fig-50.webp)
 
 ### 初始化输入捕获
 ### 初始化从模式控制器

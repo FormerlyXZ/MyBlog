@@ -2,20 +2,20 @@
 title: "第八章 时钟：时钟树与编程配置"
 description: "STM32 时钟树结构，以及用 RCC 相关函数把系统时钟配到 72MHz 的编程方法。"
 date: 2026-10-25
-image: "/images/series/stm32/ch8/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/08-rcc/fig-01.webp"
 series: stm32
 seriesOrder: 8
 ---
 ## 8.1 [时钟]时钟树
 
 ### 时钟和时钟树的概念
-![](/images/series/stm32/ch8/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-01.webp)
 
 ### 分频器、锁相环和复用器
-![](/images/series/stm32/ch8/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-02.webp)
 
 ### 树根
-![](/images/series/stm32/ch8/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-03.webp)
 
 | | 内 | 外 |
 | --- | --- | --- |
@@ -31,20 +31,20 @@ seriesOrder: 8
     - LSE：外部 32.768kHz 晶振（供 RTC）
 
 ### 树干
-![](/images/series/stm32/ch8/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-04.webp)
 
 ### 树枝
-![](/images/series/stm32/ch8/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-05.webp)
 
 ## 8.2 [时钟]时钟树编程
 
 ### 时钟树的初始状态
 
-![](/images/series/stm32/ch8/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-06.webp)
 
 ### 标准库的启动代码
 
-![](/images/series/stm32/ch8/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-07.webp)
 
 #### 实验代码
 
@@ -100,7 +100,7 @@ int main(void)
 
 ### 配置Flash指令预取
 
-![](/images/series/stm32/ch8/08.webp)
+![](https://picture.melodyxz.top/posts/stm32/08-rcc/fig-08.webp)
 
 #### App_SystemClock_Init
 

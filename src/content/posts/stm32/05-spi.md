@@ -2,14 +2,14 @@
 title: "第五章 SPI：协议、按钮驱动与 W25Q64 实验"
 description: "SPI 电路结构与协议、按钮驱动程序、IO 与 SPI 模块初始化、数据收发，以及 W25Q64 读写实验。"
 date: 2026-10-25
-image: "/images/series/stm32/ch5/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/05-spi/fig-01.webp"
 series: stm32
 seriesOrder: 5
 ---
 ## 5.1 [SPI]电路结构和通信协议
 
 ### SPI 总线的电路结构
-![](/images/series/stm32/ch5/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-01.webp)
 
 #### NSS 引脚的作用（SPI 通信场景）
 NSS（**Negative Slave Select**，也常叫 CS/Chip Select，片选）是 SPI 通信中**从机选择**的关键信号，核心作用如下：
@@ -28,30 +28,30 @@ NSS（**Negative Slave Select**，也常叫 CS/Chip Select，片选）是 SPI �
 未被选中的从机，其 MISO（主收从发）引脚会进入高阻态，不会向总线输出数据，避免多个从机同时发送导致总线电平冲突。
 
 ### 通信流程及波形
-![](/images/series/stm32/ch5/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-02.webp)
 
 ### 参数1：时钟信号的极性及相位
-![](/images/series/stm32/ch5/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-03.webp)
 
-![](/images/series/stm32/ch5/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-04.webp)
 
 ### SPI 的4种模式
-![](/images/series/stm32/ch5/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-05.webp)
 
 ### 参数2：传输顺序
-![](/images/series/stm32/ch5/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-06.webp)
 
 ### 参数3：数据宽度
-![](/images/series/stm32/ch5/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-07.webp)
 
 ## 5.2 [番外]按钮驱动程序编写
 
 ### 连接电路
-![](/images/series/stm32/ch5/08.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-08.webp)
 
-![](/images/series/stm32/ch5/09.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-09.webp)
 
-![](/images/series/stm32/ch5/10.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-10.webp)
 
 ### 初始化板载LED和按钮
 #### 封装函数
@@ -88,7 +88,7 @@ void App_OnBoardLED_Init(void)
 ```
 
 ### 按钮程序的基本原理
-![](/images/series/stm32/ch5/11.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-11.webp)
 
 #### GPIO_ReadOutputDataBit
 ```c
@@ -167,7 +167,7 @@ void App_OnBoardLED_Init(void)
 ```
 
 ### 按钮消抖的原理
-![](/images/series/stm32/ch5/12.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-12.webp)
 
 完整实验代码
 
@@ -245,7 +245,7 @@ void App_OnBoardLED_Init(void)
 
 ### 搭建电路
 
-![](/images/series/stm32/ch5/13.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-13.webp)
 
 ### 串口的初始化
 
@@ -458,25 +458,25 @@ void button_long_pressed_cb(uint8_t ticks)
 ## 5.4 [SPI]IO引脚初始化
 
 ### SPI 模块简介
-![](/images/series/stm32/ch2/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-01.webp)
 
 ### W25Q64 简介
-![](/images/series/stm32/ch5/15.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-15.webp)
 
-![](/images/series/stm32/ch5/16.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-16.webp)
 
 ### 定位SPI引脚位置
-![](/images/series/stm32/ch5/17.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-17.webp)
 
-![](/images/series/stm32/ch5/18.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-18.webp)
 
 ### 选择IO引脚的模式
-![](/images/series/stm32/ch5/19.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-19.webp)
 
 ### 选择IO的最大输出速度
-![](/images/series/stm32/ch5/20.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-20.webp)
 
-![](/images/series/stm32/ch5/21.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-21.webp)
 
 #### 完整实验代码
 ```c
@@ -526,7 +526,7 @@ void App_SPI1_Init(void)
 ## 5.5 [SPI]SPI模块初始化
 
 ### SPI 模块的基本工作原理
-![](/images/series/stm32/ch5/22.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-22.webp)
 
 ### SPI_Init
 #### 函数声明
@@ -552,22 +552,22 @@ struct SPI_InitTypeDef{
 ```
 
 ### 选择数据通信方向
-![](/images/series/stm32/ch5/23.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-23.webp)
 
 ### 数据宽度、极性、相位和比特位传输顺序
-![](/images/series/stm32/ch5/24.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-24.webp)
 
-![](/images/series/stm32/ch5/25.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-25.webp)
 
-![](/images/series/stm32/ch5/26.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-26.webp)
 
 ### 设置波特率
-![](/images/series/stm32/ch5/27.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-27.webp)
 
-![](/images/series/stm32/ch5/28.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-28.webp)
 
 ### NSS 的配置方式
-![](/images/series/stm32/ch5/29.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-29.webp)
 
 #### 完整实验代码
 ```c
@@ -636,7 +636,7 @@ void App_SPI1_Init(void)
 ## 5.6 [SPI]数据收发
 
 ###  SPI 数据收发的特点
-![](/images/series/stm32/ch5/30.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-30.webp)
 
 ### 声明数据收发的编程接口
 #### pp_SPI_MasterTransmitReceive
@@ -650,9 +650,9 @@ void App_SPI_MasterTransmitReceive(SPITypeDef *SPIx,    // SPI的名称
  作用：使用 SPI 总线收发数据
 
 ### SPI 数据收发过程简介
-![](/images/series/stm32/ch5/31.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-31.webp)
 
-![](/images/series/stm32/ch5/32.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-32.webp)
 
 ### 代码编写
 #### 完整实验代码
@@ -754,12 +754,12 @@ void App_SPI_MasterTransmitReceive(SPI_TypeDef *SPIx,    // SPI的名称
 ## 5.7 [SPI]W25Q64实验（上）
 
 ### W25Q64 的存储结构
-![](/images/series/stm32/ch5/33.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-33.webp)
 
 存储模块，存储数据掉电不丢失
 
 ### 使用 W25Q64 存储数据
-![](/images/series/stm32/ch5/34.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-34.webp)
 
 ##### 一、基本容量与结构
 + **总容量**：64Mbit（即 8MByte）
@@ -772,11 +772,11 @@ void App_SPI_MasterTransmitReceive(SPI_TypeDef *SPIx,    // SPI的名称
 1. **扇区擦除流程**：写使能 → 扇区擦除 → 等待空闲
 2. **页编程流程**：写使能 → 页编程 → 等待空闲
 
-![](/images/series/stm32/ch5/35.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-35.webp)
 
-![](/images/series/stm32/ch5/36.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-36.webp)
 
-![](/images/series/stm32/ch5/37.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-37.webp)
 
 #### App_W25Q64_SaveByte
 ```c
@@ -852,7 +852,7 @@ void App_W25Q64_SaveByte(uint8_t Byte)
 ```
 
 ### 使用 W25Q64 读取数据
-![](/images/series/stm32/ch5/38.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-38.webp)
 
 #### App_W25Q64_LoadByte
 ```c
@@ -1076,7 +1076,7 @@ uint8_t App_W25Q64_LoadByte(void)
 ## 5.8 [SPI]W25Q64实验（下）
 
 ###  初始化板载 LED
-![](/images/series/stm32/ch5/39.webp)
+![](https://picture.melodyxz.top/posts/stm32/05-spi/fig-39.webp)
 
 #### App_OnBoardLED_Init
 ```c

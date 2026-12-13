@@ -2,14 +2,14 @@
 title: "第二章 GPIO：输出输入模式与 LED、按钮实验"
 description: "GPIO 的 4 种输出模式、IO 最大输出速度、4 种输入模式，以及闪灯与按钮实验。"
 date: 2026-10-25
-image: "/images/series/stm32/ch2/01.webp"
+image: "https://picture.melodyxz.top/posts/stm32/02-gpio/fig-01.webp"
 series: stm32
 seriesOrder: 2
 ---
 ## 2.1 [GPIO]4种输出模式
 
 ### 单片机内部结构框图
-![](/images/series/stm32/ch2/01.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-01.webp)
 
 Cortex-M3 CPU  是CPU内核，专门执行运算任务
 
@@ -20,10 +20,10 @@ GPIOA, B, C, D 等是片上外设，每个片上外设能独立完成一个任�
 ### GPIO的8种工作模式
 每个GPIO的引脚都有8种工作模式
 
-![](/images/series/stm32/ch2/02.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-02.webp)
 
 ####  I/O端口位的基本结构图
-![](/images/series/stm32/ch2/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-03.webp)
 
 上半部分主要负责输入
 
@@ -56,7 +56,7 @@ GPIOA, B, C, D 等是片上外设，每个片上外设能独立完成一个任�
 
 1 高阻抗
 
-![](/images/series/stm32/ch2/04.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-04.webp)
 
 ##### 复用输出开挽
 ##### 复用输出开漏
@@ -74,7 +74,7 @@ GPIOA, B, C, D 等是片上外设，每个片上外设能独立完成一个任�
 ---
 
 ### 上升时间、下降时间、保持时间
-![](/images/series/stm32/ch2/05.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-05.webp)
 
 ### 限制IO输出速度的因素
 上升时间、下降时间的长短影响最大输出速度，保持时间越长，性能越好
@@ -86,7 +86,7 @@ GPIOA, B, C, D 等是片上外设，每个片上外设能独立完成一个任�
 
 人眼识别的临界频率为45.8Hz，交流电的频率为50Hz
 
-![](/images/series/stm32/ch2/06.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-06.webp)
 
 ## 2.3 [GPIO]LED闪灯实验
 
@@ -213,7 +213,7 @@ while(1)
 }
 ```
 
-![](/images/series/stm32/ch2/07.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-07.webp)
 
 #### 完整实验代码
 
@@ -252,10 +252,10 @@ int main(void)
 
 ## 2.4 [GPIO]4种输入模式
 
-![](/images/series/stm32/ch2/03.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-03.webp)
 简化输入电路
 
-![](/images/series/stm32/ch2/09.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-09.webp)
 
 #### 输入
 ##### 输入上拉
@@ -265,7 +265,7 @@ int main(void)
 
 施密特触发器：将高低电压转换为 0/1，施密特触发器经过的电流必须为 0，R=∞
 
-![](/images/series/stm32/ch2/10.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-10.webp)
 
 ##### 输入下拉
 闭合 下拉电阻 所在电路的开关
@@ -279,13 +279,13 @@ int main(void)
 
 ## 2.5 [GPIO]按钮实验
 
-![](/images/series/stm32/ch2/11.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-11.webp)
 
 ### LED的接线方法
 
-![](/images/series/stm32/ch2/12.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-12.webp)
 
-![](/images/series/stm32/ch2/13.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-13.webp)
 
 #### 测试电路连接是否正确
 
@@ -318,9 +318,9 @@ int main(void)
 
 #### 按钮电路工作原理图
 
-![](/images/series/stm32/ch2/14.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-14.webp)
 
-![](/images/series/stm32/ch2/15.webp)
+![](https://picture.melodyxz.top/posts/stm32/02-gpio/fig-15.webp)
 
 注意：按钮中有引脚的一端朝上
 

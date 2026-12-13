@@ -3,7 +3,7 @@ title: "把这个博客部署上线（不用买服务器）"
 description: "从本地到公网：推 GitHub、接静态托管、绑自己的域名、开 HTTPS，全程零成本。"
 date: 2026-10-17
 updated: 2026-10-24
-image: "/images/1792855654005-ji-seongkwang-CX7fI2LXJgo-unsplash.jpg"
+image: "https://picture.melodyxz.top/covers/post-deploy-guide.webp"
 categories: ["教程"]
 tags: ["教程", "部署"]
 ---

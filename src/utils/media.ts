@@ -31,12 +31,14 @@ export const MEDIA_PUBLIC_BASE = 'https://picture.melodyxz.top';
  * 只是推荐用法，不是白名单 —— 想建别的目录随便建。
  */
 export const MEDIA_FOLDERS: { key: string; label: string; hint: string }[] = [
-  { key: 'posts', label: '文章配图', hint: '正文里插的图' },
-  { key: 'covers', label: '封面', hint: '文章封面、Banner' },
-  { key: 'moments', label: '动态', hint: '动态/说说里的图' },
+  { key: 'covers', label: '封面', hint: '文章封面、系列封面、首页 Banner' },
+  { key: 'posts', label: '文章配图', hint: '按文章 / 系列分目录存放' },
+  { key: 'moments', label: '动态图片', hint: '动态/说说里的图片' },
+  { key: 'videos', label: '动态视频', hint: '动态视频与封面帧' },
   { key: 'gallery', label: '相册', hint: '照片墙' },
   { key: 'music', label: '音乐', hint: '音频与封面' },
-  { key: 'files', label: '附件', hint: 'PDF 等' },
+  { key: 'brand', label: '品牌与图标', hint: '站点 Logo、头像、Favicon、导航图标' },
+  { key: 'files', label: '附件', hint: 'PDF / 压缩包等文档' },
 ];
 
 export interface MediaFile {
@@ -302,6 +304,122 @@ export function safeBaseName(name: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 40);
   return cleaned || 'file';
+}
+
+/** 转为纯 ASCII 短横线标识，避免图床 URL 出现大段百分号编码 */
+export function asciiSlug(input: string, maxLen = 40): string {
+  return input
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLen)
+    .replace(/-+$/, '');
+}
+
+/** 是否属于剪贴板/截图/相机产生的无语义文件名 */
+function isGenericMediaName(name: string): boolean {
+  const base = name.replace(/\.[^.]+$/, '').trim().toLowerCase();
+  if (!base) return true;
+  if (/^(image|img|photo|pic|blob|pasted|paste|clipboard|file|untitled|capture|screenshot|screen[-_\s]?shot|tmp[-_\s]?img|wx[-_\s]?camera|mmexport|wechatimg)[-_.\s\d]*$/i.test(base)) {
+    return true;
+  }
+  return /^\d[\d_-]*$/.test(base);
+}
+
+/** 根据文章元信息生成图床配图目录：单篇 posts/<slug>，系列章节 posts/<series>/<nn>-<slug> */
+export function postMediaFolder(meta?: {
+  mode?: string;
+  series?: string;
+  seriesOrder?: string;
+  slug?: string;
+}): string {
+  if (!meta) return 'posts';
+  const series = asciiSlug(meta.series ?? '', 32);
+  const slug = asciiSlug(meta.slug ?? '', 48);
+  if (meta.mode === 'series' && series) {
+    const order = (meta.seriesOrder ?? '').trim();
+    if (!slug || slug === 'index' || order === '0') return `posts/${series}`;
+    const num = /^\d+$/.test(order) ? order.padStart(2, '0') : '';
+    const chapter = num && !slug.startsWith(`${num}-`) ? `${num}-${slug}` : slug;
+    return `posts/${series}/${chapter}`;
+  }
+  return slug ? `posts/${slug}` : 'posts/draft';
+}
+
+/** 为文章正文图片生成规范的基名：有语义英文名直接保留，截图/粘贴自动回落为文章标识 */
+export function postImageName(
+  fileName: string,
+  meta?: { mode?: string; series?: string; seriesOrder?: string; slug?: string },
+): string {
+  const stem = fileName.replace(/\.[^.]+$/, '');
+  const cleanAscii = asciiSlug(stem, 32);
+  if (cleanAscii && !isGenericMediaName(stem)) return cleanAscii;
+
+  const slug = asciiSlug(meta?.slug ?? '', 28);
+  const series = asciiSlug(meta?.series ?? '', 20);
+  if (meta?.mode === 'series' && series) {
+    const order = (meta.seriesOrder ?? '').trim();
+    const num = /^\d+$/.test(order) ? order.padStart(2, '0') : '';
+    if (slug && slug !== 'index') return num ? `${series}-${num}-fig` : `${series}-${slug}-fig`;
+    return `${series}-fig`;
+  }
+  return slug ? `${slug}-fig` : 'post-fig';
+}
+
+/** 为文章/系列封面生成规范基名（统一存入 covers/） */
+export function coverImageName(meta?: {
+  mode?: string;
+  series?: string;
+  seriesOrder?: string;
+  slug?: string;
+}): string {
+  const series = asciiSlug(meta?.series ?? '', 28);
+  const slug = asciiSlug(meta?.slug ?? '', 36);
+  if (meta?.mode === 'series' && series) {
+    const order = (meta.seriesOrder ?? '').trim();
+    if (!slug || slug === 'index' || order === '0') return `series-${series}`;
+    const num = /^\d+$/.test(order) ? order.padStart(2, '0') : '';
+    return num ? `post-${series}-${num}-${slug}` : `post-${series}-${slug}`;
+  }
+  return slug ? `post-${slug}` : 'post-cover';
+}
+
+/** 为导航站点图标生成干净的 ASCII 名称（优先取域名主干，如 ping0.cc → nav-ping0） */
+export function navLogoName(siteUrl: string, fallbackName = ''): string {
+  let hostPart = '';
+  try {
+    const host = new URL(siteUrl).hostname.replace(/^www\./i, '');
+    const parts = host.split('.').filter(Boolean);
+    const core = parts.length >= 2 ? parts.slice(0, -1).join('-') : host;
+    hostPart = asciiSlug(core, 28);
+  } catch {
+    /* 网址还没填完，退回名称 */
+  }
+  const fallback = asciiSlug(fallbackName, 24);
+  const token = hostPart || fallback || 'site';
+  return `nav-${token}`;
+}
+
+/**
+ * 跨域媒体用于 canvas / WebGL / Web Audio 时必须走 CORS，
+ * 且 EdgeOne 边缘缓存 key 不区分 Origin —— 加上版本号查询串避免命中无 ACAO 的旧缓存。
+ */
+export function corsMediaUrl(url: string, version = 3): string {
+  if (!url) return url;
+  try {
+    const base = typeof location !== 'undefined' ? location.href : 'https://www.melodyxz.top/';
+    const parsed = new URL(url, base);
+    if (typeof location !== 'undefined' && parsed.origin === location.origin) return url;
+    const isProd = typeof location !== 'undefined' && location.hostname.endsWith('melodyxz.top');
+    const tag = `${isProd ? 'cors' : 'dev'}=${version}`;
+    if (url.includes(`?${tag}`) || url.includes(`&${tag}`)) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}${tag}`;
+  } catch {
+    return url;
+  }
 }
 
 function randomSuffix(length = 4): string {

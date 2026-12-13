@@ -143,7 +143,7 @@ const DEFAULTS: FullConfig = {
     favicon: '/favicon.svg',
     dateFormat: 'ddd YYYY年MM月DD日',
     banner: {
-      images: ['/banner/banner-profile.jpg'],
+      images: ['https://picture.melodyxz.top/covers/banner-01-profile.webp'],
       interval: 8000,
       fit: 'adapt',
       ratio: '16 / 9',

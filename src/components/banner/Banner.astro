@@ -24,7 +24,9 @@ interface Props {
 const { pageId = 'home', typewriter = false } = Astro.props;
 const text = pageText(pageId);
 
-const images = BANNER.images.length ? BANNER.images : ['/banner/banner-profile.jpg'];
+const images = BANNER.images.length
+  ? BANNER.images
+  : ['https://picture.melodyxz.top/covers/banner-01-profile.webp'];
 const lines = typewriter ? (text.typewriter ?? []) : [];
 const hasTypewriter = lines.length > 0;
 
