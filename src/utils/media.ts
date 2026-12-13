@@ -402,6 +402,25 @@ export function navLogoName(siteUrl: string, fallbackName = ''): string {
   return `nav-${token}`;
 }
 
+/** 为音乐音频 / 封面生成规范基名（<歌名>-<歌手> 或 <歌名>-<歌手>-cover），避免落成 cover-xxx */
+export function musicMediaName(
+  title: string,
+  artist = '',
+  kind: 'audio' | 'cover' = 'audio',
+): string {
+  const joined = [title.trim(), artist.trim()].filter(Boolean).join('-');
+  const base = safeBaseName(joined || 'song');
+  return kind === 'cover' ? `${base.slice(0, 34).replace(/-+$/, '') || 'song'}-cover` : base;
+}
+
+/** 为歌单封面生成规范基名（playlist-<歌单名>-cover） */
+export function playlistCoverName(name: string): string {
+  const base = safeBaseName(name || 'playlist')
+    .slice(0, 26)
+    .replace(/-+$/, '');
+  return `playlist-${base || 'list'}-cover`;
+}
+
 /**
  * 跨域媒体用于 canvas / WebGL / Web Audio 时必须走 CORS，
  * 且 EdgeOne 边缘缓存 key 不区分 Origin —— 加上版本号查询串避免命中无 ACAO 的旧缓存。

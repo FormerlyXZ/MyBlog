@@ -70,13 +70,35 @@ const QUALITY_PRESETS = {
 } as const;
 
 type QualityKey = keyof typeof QUALITY_PRESETS;
+type SortKey =
+  | 'uploaded-desc'
+  | 'uploaded-asc'
+  | 'name-asc'
+  | 'name-desc'
+  | 'type-asc'
+  | 'size-desc'
+  | 'size-asc';
+type TypeFilter = 'all' | 'image' | 'audio' | 'video' | 'other';
+type ViewMode = 'grid' | 'list';
 
-/** 记住上次的上传选项，下次打开不用重设 */
+const SORT_KEYS = new Set<SortKey>([
+  'uploaded-desc',
+  'uploaded-asc',
+  'name-asc',
+  'name-desc',
+  'type-asc',
+  'size-desc',
+  'size-asc',
+]);
+
+/** 记住上次的上传选项与查看方式，下次打开不用重设 */
 const PREFS_KEY = 'melodyxz-media-prefs';
 
 interface Prefs {
   compress: boolean;
   quality: QualityKey;
+  sort: SortKey;
+  view: ViewMode;
 }
 
 function readPrefs(): Prefs {
@@ -86,12 +108,15 @@ function readPrefs(): Prefs {
       const data = JSON.parse(raw) as Partial<Prefs>;
       const quality: QualityKey =
         data.quality && data.quality in QUALITY_PRESETS ? data.quality : 'standard';
-      return { compress: data.compress !== false, quality };
+      const sort: SortKey =
+        data.sort && SORT_KEYS.has(data.sort) ? data.sort : 'uploaded-desc';
+      const view: ViewMode = data.view === 'list' ? 'list' : 'grid';
+      return { compress: data.compress !== false, quality, sort, view };
     }
   } catch {
     /* 忽略 */
   }
-  return { compress: true, quality: 'standard' };
+  return { compress: true, quality: 'standard', sort: 'uploaded-desc', view: 'grid' };
 }
 
 function writePrefs(prefs: Prefs): void {
@@ -117,6 +142,7 @@ interface State {
   /** 已选 key，按点选顺序排列（插入正文时保持这个顺序） */
   selected: string[];
   search: string;
+  typeFilter: TypeFilter;
   /**
    * 批量选择模式。
    * 关着的时候点图片 = 直接看大图；开着的时候点图片 = 勾选，
@@ -143,6 +169,7 @@ const state: State = {
   cursor: null,
   selected: [],
   search: '',
+  typeFilter: 'all',
   batch: false,
   prefs: readPrefs(),
   loading: false,
@@ -395,9 +422,85 @@ function renderSelection(): void {
  * 当前目录里所有文件；pick 模式只要 1 张、insert 模式有 maxSelect 上限时，
  * 最多只取前 N 张 —— 判定「是不是已经全选了」也用这同一份，两边不会打架。
  */
+const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
+const TYPE_ORDER: Record<Exclude<TypeFilter, 'all'>, number> = {
+  image: 0,
+  audio: 1,
+  video: 2,
+  other: 3,
+};
+
+function typeGroupOf(file: MediaFile): Exclude<TypeFilter, 'all'> {
+  const kind = previewKindOf(file);
+  if (kind === 'image') return 'image';
+  if (kind === 'audio') return 'audio';
+  if (kind === 'video') return 'video';
+  return 'other';
+}
+
+function formatUploaded(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function visibleFolders(): { name: string; prefix: string }[] {
+  const keyword = state.search.trim().toLowerCase();
+  const list = keyword
+    ? state.folders.filter((folder) => folder.name.toLowerCase().includes(keyword))
+    : [...state.folders];
+  const dir = state.prefs.sort === 'name-desc' ? -1 : 1;
+  return list.sort((a, b) => dir * zhCollator.compare(a.name, b.name));
+}
+
+function visibleFiles(): MediaFile[] {
+  const keyword = state.search.trim().toLowerCase();
+  const list = state.files.filter((file) => {
+    if (state.kind && previewKindOf(file) !== state.kind) return false;
+    if (!state.kind && state.typeFilter !== 'all' && typeGroupOf(file) !== state.typeFilter) {
+      return false;
+    }
+    if (keyword && !file.name.toLowerCase().includes(keyword)) return false;
+    return true;
+  });
+
+  const sort = state.prefs.sort;
+  return list.sort((a, b) => {
+    switch (sort) {
+      case 'uploaded-asc': {
+        const diff = (a.uploaded || '').localeCompare(b.uploaded || '');
+        return diff !== 0 ? diff : zhCollator.compare(a.name, b.name);
+      }
+      case 'name-asc':
+        return zhCollator.compare(a.name, b.name);
+      case 'name-desc':
+        return zhCollator.compare(b.name, a.name);
+      case 'type-asc': {
+        const gDiff = TYPE_ORDER[typeGroupOf(a)] - TYPE_ORDER[typeGroupOf(b)];
+        if (gDiff !== 0) return gDiff;
+        const eDiff = extOf(a.name).localeCompare(extOf(b.name));
+        if (eDiff !== 0) return eDiff;
+        return zhCollator.compare(a.name, b.name);
+      }
+      case 'size-desc':
+        return b.size - a.size || zhCollator.compare(a.name, b.name);
+      case 'size-asc':
+        return a.size - b.size || zhCollator.compare(a.name, b.name);
+      case 'uploaded-desc':
+      default: {
+        const diff = (b.uploaded || '').localeCompare(a.uploaded || '');
+        return diff !== 0 ? diff : zhCollator.compare(a.name, b.name);
+      }
+    }
+  });
+}
+
 function selectAllTargets(): string[] {
   const limit = state.mode === 'pick' ? 1 : state.maxSelect;
-  const keys = state.files.map((file) => file.key);
+  const keys = visibleFiles().map((file) => file.key);
   return limit > 0 ? keys.slice(0, limit) : keys;
 }
 
@@ -434,27 +537,24 @@ function renderGrid(): void {
   const more = $('[data-media-more]');
   if (!grid) return;
 
+  const isList = state.prefs.view === 'list';
+  grid.classList.toggle('media-grid--list', isList);
   grid.replaceChildren();
 
-  const keyword = state.search.trim().toLowerCase();
-  const folders = keyword
-    ? state.folders.filter((folder) => folder.name.toLowerCase().includes(keyword))
-    : state.folders;
-  const files = state.files.filter((file) =>
-    (!state.kind || previewKindOf(file) === state.kind) &&
-    (!keyword || file.name.toLowerCase().includes(keyword)),
-  );
+  const folders = visibleFolders();
+  const files = visibleFiles();
 
-  for (const folder of folders) grid.append(renderFolderTile(folder.name, folder.prefix));
-  for (const file of files) grid.append(renderFileTile(file));
+  for (const folder of folders) grid.append(renderFolderTile(folder.name, folder.prefix, isList));
+  files.forEach((file, index) => grid.append(renderFileTile(file, index, isList)));
 
   const total = folders.length + files.length;
   if (empty) {
     empty.classList.toggle('hidden', total > 0);
     empty.classList.toggle('flex', total === 0);
   }
+  const hasFilter = Boolean(state.search.trim() || state.kind || state.typeFilter !== 'all');
   const title = $('[data-media-empty-title]');
-  if (title) title.textContent = keyword || state.kind ? '这一页没有匹配的文件' : '这个目录还是空的';
+  if (title) title.textContent = hasFilter ? '这一页没有匹配的文件' : '这个目录还是空的';
 
   if (more) {
     more.classList.toggle('hidden', !state.cursor);
@@ -474,7 +574,7 @@ function renderGrid(): void {
  * R2 没有真正的目录，删目录就是把这个前缀下的对象一起删，走 Worker 的
  * /api/media/folder/delete；点下去先弹一次确认框。
  */
-function renderFolderTile(name: string, prefix: string): HTMLElement {
+function renderFolderTile(name: string, prefix: string, isList = false): HTMLElement {
   // list 回来的 prefix 带结尾的 /，改名 / 删除要的是不带 / 的目录名（Worker 会再洗一遍）
   const dir = prefix.replace(/\/+$/, '');
   const tile = h('figure', 'media-folder media-tile text-left');
@@ -488,14 +588,26 @@ function renderFolderTile(name: string, prefix: string): HTMLElement {
   face.append(icon('folder'));
 
   /* 悬浮操作：重命名 / 删除（删除会连同里面的文件一起删，点下去先问一遍） */
-  const ops = h('span', 'media-tile__ops');
-  ops.append(
-    tileOp('rename', 'rename', '重命名分类', () => askRenameFolder(dir)),
-    tileOp('delete', 'trash', '删除分类（连同里面的文件）', () => void askDeleteFolder(dir), true),
-  );
-  face.append(ops);
+  const makeOps = (cls: string) => {
+    const ops = h('span', cls);
+    ops.append(
+      tileOp('rename', 'rename', '重命名分类', () => askRenameFolder(dir)),
+      tileOp('delete', 'trash', '删除分类（连同里面的文件）', () => void askDeleteFolder(dir), true),
+    );
+    return ops;
+  };
 
-  tile.append(face, h('span', 'truncate px-0.5 text-[0.6875rem] font-medium text-base-content/70', name));
+  if (isList) {
+    const info = h('span', 'media-tile__info');
+    info.append(
+      h('span', 'media-tile__name truncate font-medium text-base-content/80', name),
+      h('span', 'media-tile__meta', '文件夹'),
+    );
+    tile.append(face, info, makeOps('media-tile__row-ops'));
+  } else {
+    face.append(makeOps('media-tile__ops'));
+    tile.append(face, h('span', 'truncate px-0.5 text-[0.6875rem] font-medium text-base-content/70', name));
+  }
 
   const open = (): void => void goTo(dir);
   tile.addEventListener('click', open);
@@ -535,13 +647,14 @@ function tileOp(
   return button;
 }
 
-function renderFileTile(file: MediaFile): HTMLElement {
+function renderFileTile(file: MediaFile, fileIndex: number, isList = false): HTMLElement {
   const tile = h('figure', 'media-tile');
   tile.dataset.key = file.key;
   tile.tabIndex = 0;
   tile.setAttribute('role', 'button');
   tile.setAttribute('aria-selected', state.selected.includes(file.key) ? 'true' : 'false');
-  tile.title = `${file.key}\n${formatBytes(file.size)}`;
+  const uploadedText = formatUploaded(file.uploaded);
+  tile.title = [file.key, formatBytes(file.size), uploadedText].filter(Boolean).join('\n');
 
   /* --- 缩略图 --- */
   const thumb = h('span', 'media-tile__thumb');
@@ -560,22 +673,40 @@ function renderFileTile(file: MediaFile): HTMLElement {
   check.append(icon('check'));
   thumb.append(check);
 
-  /* --- 悬浮操作：预览 / 复制链接 / 改名 / 删除 --- */
-  const ops = h('span', 'media-tile__ops');
-  const fileIndex = state.files.indexOf(file);
-  ops.append(
-    tileOp('preview', 'zoom', '预览大图', () => openPreview(fileIndex)),
-    tileOp('copy', 'link', '复制链接', () => void copyUrls([file.url])),
-    tileOp('rename', 'rename', '重命名', () => askRenameFile(file)),
-    tileOp('delete', 'trash', '删除', () => void removeFiles([file.key], file.name), true),
-  );
-  thumb.append(ops);
+  /* --- 操作按钮：预览 / 复制链接 / 改名 / 删除 --- */
+  const makeOps = (cls: string) => {
+    const ops = h('span', cls);
+    ops.append(
+      tileOp('preview', 'zoom', '预览大图', () => openPreview(fileIndex)),
+      tileOp('copy', 'link', '复制链接', () => void copyUrls([file.url])),
+      tileOp('rename', 'rename', '重命名', () => askRenameFile(file)),
+      tileOp('delete', 'trash', '删除', () => void removeFiles([file.key], file.name), true),
+    );
+    return ops;
+  };
 
-  tile.append(
-    thumb,
-    h('span', 'truncate px-0.5 text-[0.6875rem] font-medium text-base-content/70', file.name),
-    h('span', 'px-0.5 text-[0.625rem] text-base-content/40', formatBytes(file.size)),
-  );
+  if (isList) {
+    const ext = extOf(file.name).toUpperCase() || typeGroupOf(file).toUpperCase();
+    const info = h('span', 'media-tile__info');
+    const meta = h('span', 'media-tile__meta');
+    meta.append(
+      h('span', 'media-tile__badge', ext),
+      h('span', '', formatBytes(file.size)),
+    );
+    if (uploadedText) meta.append(h('span', 'media-tile__date', uploadedText));
+    info.append(
+      h('span', 'media-tile__name truncate font-medium text-base-content/75', file.name),
+      meta,
+    );
+    tile.append(thumb, info, makeOps('media-tile__row-ops'));
+  } else {
+    thumb.append(makeOps('media-tile__ops'));
+    tile.append(
+      thumb,
+      h('span', 'truncate px-0.5 text-[0.6875rem] font-medium text-base-content/70', file.name),
+      h('span', 'px-0.5 text-[0.625rem] text-base-content/40', formatBytes(file.size)),
+    );
+  }
 
   tile.addEventListener('click', () => {
     // 图床页平时点图片 = 看大图；开了批量选择才是勾选
@@ -751,9 +882,10 @@ async function loadMarkdown(file: MediaFile): Promise<void> {
 }
 
 function openPreview(index: number): void {
-  if (index < 0 || index >= state.files.length) return;
+  const files = visibleFiles();
+  if (index < 0 || index >= files.length) return;
   state.previewIndex = index;
-  const file = state.files[index];
+  const file = files[index];
   const box = $<HTMLElement>('[data-media-preview]');
   const img = $<HTMLImageElement>('[data-media-preview-img]');
   if (!box || !img) return;
@@ -841,7 +973,7 @@ function openPreview(index: number): void {
   const prev = $<HTMLElement>('[data-media-preview-prev]');
   const next = $<HTMLElement>('[data-media-preview-next]');
   if (prev) prev.style.visibility = index > 0 ? 'visible' : 'hidden';
-  if (next) next.style.visibility = index < state.files.length - 1 ? 'visible' : 'hidden';
+  if (next) next.style.visibility = index < files.length - 1 ? 'visible' : 'hidden';
 }
 
 function closePreview(): void {
@@ -856,8 +988,9 @@ function closePreview(): void {
 }
 
 function stepPreview(delta: number): void {
+  const files = visibleFiles();
   const next = state.previewIndex + delta;
-  if (next < 0 || next >= state.files.length) return;
+  if (next < 0 || next >= files.length) return;
   openPreview(next);
 }
 
@@ -1637,6 +1770,7 @@ export async function openMediaDialog(options: MediaDialogOptions = {}): Promise
   state.maxSelect = options.maxSelect ?? (state.mode === 'pick' ? 1 : 0);
   state.hint = options.hint ?? '';
   state.kind = options.kind;
+  state.typeFilter = 'all';
   state.folder = (options.folder ?? '').replace(/^\/+|\/+$/g, '');
   state.selected = [];
   state.batch = false;
@@ -1830,6 +1964,28 @@ function bindOnce(): void {
     renderGrid();
   });
 
+  $('[data-media-type-filter]')?.addEventListener('change', (event) => {
+    const val = (event.target as HTMLSelectElement).value as TypeFilter;
+    state.typeFilter = val;
+    renderGrid();
+  });
+
+  $('[data-media-sort]')?.addEventListener('change', (event) => {
+    const val = (event.target as HTMLSelectElement).value as SortKey;
+    if (SORT_KEYS.has(val)) {
+      state.prefs.sort = val;
+      writePrefs(state.prefs);
+      renderGrid();
+    }
+  });
+
+  $('[data-media-view]')?.addEventListener('click', () => {
+    state.prefs.view = state.prefs.view === 'list' ? 'grid' : 'list';
+    writePrefs(state.prefs);
+    syncViewUi();
+    renderGrid();
+  });
+
   $('[data-media-loadmore]')?.addEventListener('click', () => void loadListing({ append: true }));
 
   /* ---- 上传选项 ---- */
@@ -1883,17 +2039,17 @@ function bindOnce(): void {
   $('[data-media-preview-prev]')?.addEventListener('click', () => stepPreview(-1));
   $('[data-media-preview-next]')?.addEventListener('click', () => stepPreview(1));
   $('[data-media-preview-copy]')?.addEventListener('click', () => {
-    const file = state.files[state.previewIndex];
+    const file = visibleFiles()[state.previewIndex];
     if (file) void copyUrls([file.url]);
   });
   $('[data-media-preview-open]')?.addEventListener('click', () => {
-    const file = state.files[state.previewIndex];
+    const file = visibleFiles()[state.previewIndex];
     if (file) window.open(file.url, '_blank', 'noopener');
   });
 
   // Office 文档：点了才去拉微软的在线阅读器（浏览器自己不会解析 docx/xlsx/pptx）
   $('[data-media-preview-office]')?.addEventListener('click', () => {
-    const file = state.files[state.previewIndex];
+    const file = visibleFiles()[state.previewIndex];
     const frame = $<HTMLIFrameElement>('[data-media-preview-frame]');
     if (!file || !frame) return;
     previewKind = 'office-frame';
@@ -1971,12 +2127,35 @@ function syncQualityUi(): void {
   }
 }
 
-/** 把记住的上传选项写回灯箱里的控件 */
+function syncViewUi(): void {
+  const isList = state.prefs.view === 'list';
+  const btn = $<HTMLButtonElement>('[data-media-view]');
+  const label = $('[data-media-view-label]');
+  const listIcon = $('[data-media-view-icon="list"]');
+  const gridIcon = $('[data-media-view-icon="grid"]');
+  if (label) label.textContent = isList ? '网格' : '列表';
+  if (listIcon) listIcon.classList.toggle('hidden', isList);
+  if (gridIcon) gridIcon.classList.toggle('hidden', !isList);
+  if (btn) {
+    btn.title = isList ? '切回网格视图' : '切换为列表视图';
+    btn.setAttribute('aria-pressed', isList ? 'true' : 'false');
+  }
+}
+
+/** 把记住的上传选项与查看方式写回控件 */
 function syncPrefsUi(): void {
   const compressBox = $<HTMLInputElement>('[data-media-compress]');
   if (compressBox) compressBox.checked = state.prefs.compress;
   const qualitySelect = $<HTMLSelectElement>('[data-media-quality]');
   if (qualitySelect) qualitySelect.value = state.prefs.quality;
+  const sortSelect = $<HTMLSelectElement>('[data-media-sort]');
+  if (sortSelect) sortSelect.value = state.prefs.sort;
+  const typeSelect = $<HTMLSelectElement>('[data-media-type-filter]');
+  if (typeSelect) {
+    typeSelect.value = state.typeFilter;
+    typeSelect.classList.toggle('hidden', Boolean(state.kind));
+  }
+  syncViewUi();
   syncQualityUi();
 }
 

@@ -2,7 +2,7 @@ import Sortable from 'sortablejs';
 import { onBeforeSwap, onPageLoad } from './pageload';
 import { getEditSession, onEditAuthChange, showToast } from '../utils/site';
 import { commitFiles, getFile, putFile } from '../utils/github';
-import { importMedia, uploadFile, uploadImage } from '../utils/media';
+import { importMedia, musicMediaName, playlistCoverName, uploadFile, uploadImage } from '../utils/media';
 import { readMusicTags, type EmbeddedMusic } from '../utils/music-file';
 import { openMediaDialog } from './media-dialog';
 import { registerPanelWriter, setPanelStatus, type StatusKind } from './panel-save';
@@ -505,7 +505,10 @@ async function save(): Promise<void> {
     for (const playlist of playlists) {
       if (playlist.coverFile) {
         setStatus(`正在上传 ${playlist.name} 的封面…`, 'busy');
-        playlist.cover = (await uploadImage(playlist.coverFile, { folder: 'music' })).url;
+        playlist.cover = (await uploadImage(playlist.coverFile, {
+          folder: 'music',
+          name: playlistCoverName(playlist.name),
+        })).url;
         playlist.coverFile = undefined;
       }
       for (const song of playlist.songs) {
@@ -514,13 +517,17 @@ async function save(): Promise<void> {
           setStatus(`正在上传《${name}》…`, 'busy');
           song.src = (await uploadFile(song.audioFile, {
             folder: 'music',
+            name: musicMediaName(song.title, song.artist, 'audio'),
             onProgress: ({ percent }) => setStatus(`上传《${name}》${percent ?? 0}%`, 'busy'),
           })).url;
           song.audioFile = undefined;
         }
         if (song.coverFile) {
           setStatus(`正在上传《${song.title}》的封面…`, 'busy');
-          song.cover = (await uploadImage(song.coverFile, { folder: 'music' })).url;
+          song.cover = (await uploadImage(song.coverFile, {
+            folder: 'music',
+            name: musicMediaName(song.title, song.artist, 'cover'),
+          })).url;
           song.coverFile = undefined;
         }
       }

@@ -224,6 +224,100 @@
   transform: translateY(-2px);
 }
 
+/* ---------- 列表视图（切换查看方式时生效） ---------- */
+
+.media-grid--list {
+  display: flex !important;
+  flex-direction: column;
+  gap: 0.35rem !important;
+}
+
+.media-grid--list .media-tile {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-neu);
+  background-color: oklch(var(--b2) / 38%);
+}
+
+.media-grid--list .media-tile:hover {
+  transform: none;
+  background-color: oklch(var(--b2) / 75%);
+}
+
+.media-grid--list .media-tile[aria-selected='true'] {
+  background-color: oklch(var(--p) / 10%);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--p) / 60%);
+}
+
+.media-grid--list .media-tile__thumb,
+.media-grid--list .media-folder__face {
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  aspect-ratio: 1 / 1;
+}
+
+.media-grid--list .media-tile__thumb .media-tile__ops,
+.media-grid--list .media-folder__face .media-tile__ops {
+  display: none;
+}
+
+.media-grid--list .media-tile__info {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.media-grid--list .media-tile__name {
+  min-width: 0;
+  flex: 1;
+  font-size: 0.78rem;
+}
+
+.media-grid--list .media-tile__meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.6875rem;
+  color: oklch(var(--bc) / 48%);
+  white-space: nowrap;
+}
+
+.media-grid--list .media-tile__row-ops {
+  display: flex;
+  flex: none;
+  gap: 0.25rem;
+  opacity: 0.65;
+  transition: opacity var(--dur-fast) var(--ease-soft);
+}
+
+.media-grid--list .media-tile:hover .media-tile__row-ops,
+.media-grid--list .media-tile:focus-within .media-tile__row-ops {
+  opacity: 1;
+}
+
+.media-tile__badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.08rem 0.42rem;
+  font-size: 0.625rem;
+  font-weight: 600;
+  background-color: oklch(var(--bc) / 7%);
+  color: oklch(var(--bc) / 60%);
+}
+
+@media (max-width: 640px) {
+  .media-grid--list .media-tile__date {
+    display: none;
+  }
+}
+
 /* 缩略图外框：未选中是浅浅的拟态凹槽，选中套一圈主色 */
 .media-tile__thumb {
   position: relative;

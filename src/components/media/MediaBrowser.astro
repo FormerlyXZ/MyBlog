@@ -48,19 +48,63 @@ const isPage = variant === 'page';
       <span>全选</span>
     </button>
 
-    <label class="relative ml-auto flex flex-none items-center">
-      <span class="sr-only">筛选当前目录的文件</span>
-      <Icon
-        name="material-symbols:search-rounded"
-        class="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-base-content/35"
-      />
-      <input
+    <div class="ml-auto flex flex-wrap items-center gap-2">
+      <select
         class="input-pill text-xs"
-        style="width: 10rem; padding: 0.375rem 0.9rem 0.375rem 2rem"
-        placeholder="筛选当前目录…"
-        data-media-search
-      />
-    </label>
+        style="width: auto; padding: 0.375rem 0.7rem"
+        aria-label="按文件类型筛选"
+        title="按文件类型筛选"
+        data-media-type-filter
+      >
+        <option value="all">全部类型</option>
+        <option value="image">图片</option>
+        <option value="audio">音频</option>
+        <option value="video">视频</option>
+        <option value="other">文档/其它</option>
+      </select>
+
+      <select
+        class="input-pill text-xs"
+        style="width: auto; padding: 0.375rem 0.7rem"
+        aria-label="排序方式"
+        title="查看排序方式"
+        data-media-sort
+      >
+        <option value="uploaded-desc">上传时间（最新）</option>
+        <option value="uploaded-asc">上传时间（最早）</option>
+        <option value="name-asc">文件名（A → Z）</option>
+        <option value="name-desc">文件名（Z → A）</option>
+        <option value="type-asc">文件类型</option>
+        <option value="size-desc">大小（大 → 小）</option>
+        <option value="size-asc">大小（小 → 大）</option>
+      </select>
+
+      <button
+        type="button"
+        class="btn-pill px-2.5 py-1.5 text-xs"
+        data-media-view
+        title="切换网格 / 列表视图"
+        aria-label="切换网格 / 列表视图"
+      >
+        <Icon name="material-symbols:view-list-rounded" class="h-3.5 w-3.5" data-media-view-icon="list" />
+        <Icon name="material-symbols:grid-view-rounded" class="hidden h-3.5 w-3.5" data-media-view-icon="grid" />
+        <span data-media-view-label>列表</span>
+      </button>
+
+      <label class="relative flex flex-none items-center">
+        <span class="sr-only">筛选当前目录的文件</span>
+        <Icon
+          name="material-symbols:search-rounded"
+          class="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-base-content/35"
+        />
+        <input
+          class="input-pill text-xs"
+          style="width: 10rem; padding: 0.375rem 0.9rem 0.375rem 2rem"
+          placeholder="筛选当前目录…"
+          data-media-search
+        />
+      </label>
+    </div>
   </div>
 
   {/* ② 上传选项搬进了上传灯箱（见文件末尾 [data-media-uploader]），
