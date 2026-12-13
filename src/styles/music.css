@@ -1805,23 +1805,32 @@
    不支持 / 被拒绝也没关系：position: fixed 已经铺满了）。
    ============================================================ */
 
-/* ---- 左上角：全屏 / 退出 ---- */
+/* ---- 左上角：网页全屏 / 原生全屏胶囊 ---- */
 
-.mu-fs {
+.mu-fs-group {
   position: absolute;
   top: 0.7rem;
   left: 0.7rem;
   z-index: 6;
-  display: grid;
-  place-items: center;
-  width: 2.1rem;
-  height: 2.1rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0.7rem;
-  color: oklch(var(--bc) / 55%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.14rem;
+  padding: 0.16rem;
+  border-radius: 999px;
   background: rgb(255 255 255 / 6%);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%);
+}
+
+.mu-fs {
+  display: grid;
+  place-items: center;
+  width: 1.95rem;
+  height: 1.95rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  color: oklch(var(--bc) / 55%);
+  background: transparent;
   cursor: pointer;
   transition:
     color var(--dur-fast) ease,
@@ -1830,17 +1839,22 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.mu-fs[hidden] {
+  display: none;
+}
+
 .mu-fs:hover {
   color: oklch(var(--bc));
-  background: rgb(255 255 255 / 16%);
+  background: rgb(255 255 255 / 14%);
 }
 
 .mu-fs:active {
-  transform: scale(0.93);
+  transform: scale(0.92);
 }
 
 .mu-fs.is-on {
-  color: oklch(var(--bc) / 78%);
+  color: oklch(var(--bc));
+  background: rgb(255 255 255 / 16%);
 }
 
 .mu-fs__out,
@@ -1978,19 +1992,41 @@ html.mu-fs-lock body {
   animation: none;
 }
 
-[data-music-page]:not([data-mu-fsm='0']) .mu-fs {
+[data-music-page]:not([data-mu-fsm='0']) .mu-fs-group {
   top: max(0.75rem, env(safe-area-inset-top));
   left: max(0.75rem, env(safe-area-inset-left));
-  width: 2.75rem;
-  height: 2.75rem;
-  border-radius: 50%;
-  color: oklch(var(--bc));
+  gap: 0.16rem;
+  padding: 0.2rem;
+  border-radius: 2rem;
   background: rgb(0 0 0 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
 }
 
+[data-music-page]:not([data-mu-fsm='0']) .mu-fs {
+  width: 2.35rem;
+  height: 2.35rem;
+  color: oklch(var(--bc) / 72%);
+}
+
+[data-music-page]:not([data-mu-fsm='0']) .mu-fs:hover {
+  color: oklch(var(--bc));
+  background: rgb(255 255 255 / 14%);
+}
+
+[data-music-page]:not([data-mu-fsm='0']) .mu-fs.is-on {
+  color: oklch(var(--bc));
+  background: rgb(255 255 255 / 18%);
+}
+
+[data-music-page]:not([data-mu-fsm='0']) .mu-fs__in,
 [data-music-page]:not([data-mu-fsm='0']) .mu-fs__out {
-  width: 1.4rem;
-  height: 1.4rem;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+[data-music-page]:not([data-mu-fsm='0']) [data-mu-fs='native'] :is(.mu-fs__in, .mu-fs__out) {
+  width: 1.35rem;
+  height: 1.35rem;
 }
 
 [data-music-page]:not([data-mu-fsm='0']) .mu-pages {

@@ -69,7 +69,9 @@ let barShift = 0;
 
 /* ---- 全屏：0 正常 / 1 全屏播放 / 2 全屏歌词 / 3 纯歌词 ---- */
 type FsStage = 0 | 1 | 2 | 3;
+type FsMode = 'none' | 'web' | 'native';
 let fsStage: FsStage = 0;
+let fsMode: FsMode = 'none';
 let fsPrevView: 'list' | 'lyrics' = 'list';
 let fsScroll: { x: number; y: number } | null = null;
 let sheet: HTMLDialogElement | null = null;
@@ -1144,24 +1146,83 @@ function switchView(view: 'list' | 'lyrics'): void {
 
 /* ---------------- 全屏 ---------------- */
 
-async function requestNativeFullscreen(): Promise<void> {
-  const el = root as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
-  if (!el || document.fullscreenElement) return;
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+type FullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+function getNativeFullscreenElement(): Element | null {
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+function supportsNativeFullscreen(): boolean {
+  const doc = document as FullscreenDocument;
+  const el = root as FullscreenElement | null;
+  const enabled = doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled;
+  if (enabled === false) return false;
+  return Boolean(el && (el.requestFullscreen || el.webkitRequestFullscreen));
+}
+
+function syncFullscreenButtons(): void {
+  const webBtn = q<HTMLButtonElement>('[data-mu-fs="web"]');
+  const nativeBtn = q<HTMLButtonElement>('[data-mu-fs="native"]');
+  const nativeSupported = supportsNativeFullscreen();
+  const isWeb = fsStage > 0 && fsMode === 'web';
+  const isNative = fsStage > 0 && fsMode === 'native';
+
+  if (webBtn) {
+    webBtn.classList.toggle('is-on', isWeb);
+    webBtn.setAttribute('aria-pressed', String(isWeb));
+    const label = isWeb ? '退出网页全屏' : isNative ? '切换为网页全屏' : '网页全屏';
+    webBtn.title = label;
+    webBtn.setAttribute('aria-label', label);
+  }
+  if (nativeBtn) {
+    nativeBtn.hidden = !nativeSupported;
+    nativeBtn.classList.toggle('is-on', isNative);
+    nativeBtn.setAttribute('aria-pressed', String(isNative));
+    const label = isNative ? '退出原生全屏' : isWeb ? '切换为原生全屏' : '原生全屏';
+    nativeBtn.title = label;
+    nativeBtn.setAttribute('aria-label', label);
+  }
+}
+
+async function requestNativeFullscreen(): Promise<boolean> {
+  const el = root as FullscreenElement | null;
+  if (!el) return false;
+  if (getNativeFullscreenElement() === el) return true;
+  if (getNativeFullscreenElement()) return false;
   try {
-    if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
-    else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
-    if (document.fullscreenElement === el && (root !== el || fsStage === 0)) {
-      await releaseNativeFullscreen();
+    if (el.requestFullscreen) {
+      await el.requestFullscreen({ navigationUI: 'hide' });
+    } else if (el.webkitRequestFullscreen) {
+      await el.webkitRequestFullscreen();
+      return true;
+    } else {
+      return false;
     }
+    if (getNativeFullscreenElement() === el && (root !== el || fsStage === 0 || fsMode !== 'native')) {
+      await releaseNativeFullscreen();
+      return false;
+    }
+    return getNativeFullscreenElement() === el;
   } catch {
-    /* 不支持 / 被拒绝都没关系：position: fixed 已经把面板铺满了 */
+    /* 不支持 / 被拒绝都没关系：降级保留网页全屏 */
+    return false;
   }
 }
 
 async function releaseNativeFullscreen(): Promise<void> {
-  if (!document.fullscreenElement) return;
+  const doc = document as FullscreenDocument;
+  if (!getNativeFullscreenElement()) return;
   try {
-    await document.exitFullscreen();
+    if (doc.exitFullscreen) await doc.exitFullscreen();
+    else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
   } catch {
     /* 已经退出来了 */
   }
@@ -1199,14 +1260,7 @@ function setFsStage(next: FsStage): void {
   root.dataset.muFsm = String(next);
   const on = next > 0;
   const showingLyrics = desktop || next >= 2;
-  const btn = q<HTMLElement>('[data-mu-fs]');
-  if (btn) {
-    btn.classList.toggle('is-on', on);
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    const label = on ? '退出全屏' : '全屏播放';
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
-  }
+  syncFullscreenButtons();
   layoutFullscreenControls(desktop);
   const tools = q('.mu-tools');
   if (tools) {
@@ -1241,27 +1295,58 @@ function setFsStage(next: FsStage): void {
   syncFrameLoop();
 }
 
-function enterFullscreen(): void {
-  if (!root || fsStage > 0) return;
+async function enterFullscreen(mode: 'web' | 'native'): Promise<void> {
+  if (!root) return;
+  if (fsStage > 0) {
+    if (mode === fsMode) {
+      await exitFullscreen();
+      return;
+    }
+    if (mode === 'native') {
+      fsMode = 'native';
+      syncFullscreenButtons();
+      const ok = await requestNativeFullscreen();
+      if (!ok && fsStage > 0 && fsMode === 'native') {
+        fsMode = 'web';
+        syncFullscreenButtons();
+      }
+      return;
+    }
+    /* 从原生全屏切回网页全屏：退出系统全屏但保留播放器全屏 */
+    fsMode = 'web';
+    syncFullscreenButtons();
+    if (getNativeFullscreenElement() === root) await releaseNativeFullscreen();
+    return;
+  }
+
   const slot = root.parentElement;
   if (slot) slot.style.minHeight = `${slot.getBoundingClientRect().height}px`;
   fsScroll = { x: window.scrollX, y: window.scrollY };
   fsPrevView = currentView;
+  fsMode = mode;
   setFsStage(1);
   const list = q('[data-mu-view="list"]');
   const lyrics = q('[data-mu-view="lyrics"]');
   if (list) sheet?.append(list);
   if (lyrics) q('[data-mu-full-lyrics]')?.append(lyrics);
   switchView('lyrics');
-  if (desktopPlayer.matches) void requestNativeFullscreen();
+  if (mode === 'native') {
+    const ok = await requestNativeFullscreen();
+    if (!ok && fsStage > 0 && fsMode === 'native') {
+      fsMode = 'web';
+      syncFullscreenButtons();
+    }
+  }
 }
 
 async function exitFullscreen(fromNative = false): Promise<void> {
   if (!root || fsStage === 0) return;
   const player = root;
   const scroll = fsScroll;
+  const prevMode = fsMode;
   q<HTMLDialogElement>('[data-mu-actions]')?.close();
   fsScroll = null;
+  fsMode = 'none';
   sheet?.close();
   const side = q('[data-mu-side]');
   const list = q('[data-mu-view="list"]');
@@ -1270,9 +1355,12 @@ async function exitFullscreen(fromNative = false): Promise<void> {
   setFsStage(0);
   switchView(fsPrevView);
   player.parentElement?.style.removeProperty('min-height');
-  q<HTMLElement>('[data-mu-fs]')?.focus({ preventScroll: true });
+  const focusBtn =
+    q<HTMLElement>(prevMode === 'native' ? '[data-mu-fs="native"]' : '[data-mu-fs="web"]') ??
+    q<HTMLElement>('[data-mu-fs="web"]');
+  focusBtn?.focus({ preventScroll: true });
   if (scroll) window.scrollTo({ left: scroll.x, top: scroll.y, behavior: 'instant' });
-  if (!fromNative && document.fullscreenElement === player) await releaseNativeFullscreen();
+  if (!fromNative && getNativeFullscreenElement() === player) await releaseNativeFullscreen();
   if (!scroll) return;
   requestAnimationFrame(() => {
     if (root === player && isMounted() && fsStage === 0) {
@@ -1365,10 +1453,13 @@ function bind(): void {
   q<HTMLElement>('[data-mu-mode]')?.addEventListener('click', () => cycleMode());
   q<HTMLElement>('[data-mu-mute]')?.addEventListener('click', () => toggleMute());
 
-  q<HTMLElement>('[data-mu-fs]')?.addEventListener('click', () => {
-    if (fsStage > 0) void exitFullscreen();
-    else enterFullscreen();
+  q<HTMLElement>('[data-mu-fs="web"]')?.addEventListener('click', () => {
+    void enterFullscreen('web');
   });
+  q<HTMLElement>('[data-mu-fs="native"]')?.addEventListener('click', () => {
+    void enterFullscreen('native');
+  });
+  syncFullscreenButtons();
   lyricBarEl?.addEventListener('click', openLyricsFullscreen);
   q('[data-mu-lyrics-back]')?.addEventListener('click', leaveLyricsFullscreen);
   q('[data-mu-fs-more]')?.addEventListener('click', toggleLyricsFullscreen);
@@ -1566,10 +1657,14 @@ function bind(): void {
     });
 
     /* 用户按 Esc / 系统手势退出原生全屏时，面板也要跟着回到正常页面 */
-    document.addEventListener('fullscreenchange', () => {
+    const onNativeFullscreenChange = () => {
       if (!isMounted()) return;
-      if (!document.fullscreenElement && fsStage > 0) void exitFullscreen(true);
-    });
+      if (!getNativeFullscreenElement() && fsStage > 0 && fsMode === 'native') {
+        void exitFullscreen(true);
+      }
+    };
+    document.addEventListener('fullscreenchange', onNativeFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onNativeFullscreenChange);
 
     /* 手动拖过歌词之后，点到歌词区以外就收回跟随（不用等计时器） */
     document.addEventListener('pointerdown', (event) => {
@@ -1602,7 +1697,9 @@ function init(): void {
 
   // 换页回来时全屏状态应该是干净的（模块状态跨页面存活，这里显式复位）
   fsStage = 0;
+  fsMode = 'none';
   el.dataset.muFsm = '0';
+  syncFullscreenButtons();
   stopGlides();
   /* 拖拽 / 拖进度条的状态也不能跨页残留：要是拖到一半换页了，
      scrubbing / dragActive 会一直停在 true，回来之后歌词就再也不跟着走了 */
@@ -1664,6 +1761,7 @@ onBeforeSwap(() => {
   stopGlides();
   // 全屏 / 滚动锁不能带到下一个页面
   fsStage = 0;
+  fsMode = 'none';
   fsScroll = null;
   sheet?.close();
   sheet = null;
@@ -1671,7 +1769,7 @@ onBeforeSwap(() => {
   renderHeart = undefined;
   document.documentElement.classList.remove('mu-fs-lock');
   document.body.classList.remove('mu-fs-open');
-  if (root && document.fullscreenElement === root) void releaseNativeFullscreen();
+  if (root && getNativeFullscreenElement() === root) void releaseNativeFullscreen();
 });
 
 onPageLoad(init);

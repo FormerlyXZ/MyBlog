@@ -81,24 +81,43 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
 
           {/* ============ 左：唱机 ============ */}
           <section class="mu-stage" data-mu-stage aria-label="正在播放">
-            {/* 全屏播放与退出 */}
-            <button
-              type="button"
-              class="mu-fs"
-              data-mu-fs
-              title="全屏播放"
-              aria-label="全屏播放"
-              aria-pressed="false"
-            >
-              <Icon
-                name="material-symbols:fullscreen-rounded"
-                class="mu-fs__in h-[1.15rem] w-[1.15rem]"
-              />
-              <Icon
-                name="material-symbols:fullscreen-exit-rounded"
-                class="mu-fs__out h-[1.15rem] w-[1.15rem]"
-              />
-            </button>
+            {/* 全屏切换：网页全屏 + 原生全屏 */}
+            <div class="mu-fs-group" data-mu-fs-group role="group" aria-label="全屏模式">
+              <button
+                type="button"
+                class="mu-fs"
+                data-mu-fs="web"
+                title="网页全屏"
+                aria-label="网页全屏"
+                aria-pressed="false"
+              >
+                <Icon
+                  name="material-symbols:open-in-full-rounded"
+                  class="mu-fs__in h-[1.05rem] w-[1.05rem]"
+                />
+                <Icon
+                  name="material-symbols:close-fullscreen-rounded"
+                  class="mu-fs__out h-[1.05rem] w-[1.05rem]"
+                />
+              </button>
+              <button
+                type="button"
+                class="mu-fs"
+                data-mu-fs="native"
+                title="原生全屏"
+                aria-label="原生全屏"
+                aria-pressed="false"
+              >
+                <Icon
+                  name="material-symbols:fullscreen-rounded"
+                  class="mu-fs__in h-[1.15rem] w-[1.15rem]"
+                />
+                <Icon
+                  name="material-symbols:fullscreen-exit-rounded"
+                  class="mu-fs__out h-[1.15rem] w-[1.15rem]"
+                />
+              </button>
+            </div>
 
             <div class="mu-pages">
               <div class="mu-player-page" data-mu-player-page>
