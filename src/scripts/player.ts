@@ -43,6 +43,11 @@ export interface PlayerPlaylist {
   songs: PlayerSong[];
 }
 
+export interface ResumeHint {
+  songId: string;
+  time: number;
+}
+
 export interface PlayerSnapshot {
   playlists: PlayerPlaylist[];
   playlistId: string | null;
@@ -58,6 +63,8 @@ export interface PlayerSnapshot {
   duration: number;
   /** 浏览器阻止了自动播放 */
   blocked: boolean;
+  /** 切歌后当前曲目存在可恢复的历史播放位置，供进度条气泡提示 */
+  resumeHint: ResumeHint | null;
 }
 
 export interface MusicEventDetail {
@@ -66,6 +73,10 @@ export interface MusicEventDetail {
 }
 
 const STORAGE_KEY = 'melodyxz-music';
+const HISTORY_STORAGE_KEY = 'melodyxz-music-positions';
+const HISTORY_POSITIONS_MAX = 60;
+const HISTORY_MIN_SEC = 3;
+const HISTORY_END_MARGIN = 3;
 const EVENT = 'melodyxz:music';
 const DATA_ID = 'mp-data';
 
@@ -81,10 +92,16 @@ let blocked = false;
 
 let audio: HTMLAudioElement | null = null;
 let audioSongId: string | null = null;
+let audioMetaReady = false;
+let switchingAudio = false;
 let ready = false;
 
 /** 当前歌曲的续播位置或用户指定的跳转位置，元数据就绪后再应用 */
 let pendingSeek: number | null = null;
+/** 切歌后展示在进度条上的历史播放位置提示 */
+let resumeHint: ResumeHint | null = null;
+/** 每首歌的历史播放位置（songId -> { t: 秒数, at: 时间戳 }） */
+const songPositions = new Map<string, { t: number; at: number }>();
 
 /** 随机播放用的洗牌队列 */
 let shuffleBag: string[] = [];
@@ -171,6 +188,7 @@ export function findPlaylistOf(songIdValue: string): PlayerPlaylist | null {
 function snapshot(): PlayerSnapshot {
   const playlist = currentPlaylist();
   const song = currentSong();
+  const activeAudio = Boolean(audio && audioSongId === song?.id && audioMetaReady);
   return {
     playlists,
     playlistId: playlist?.id ?? null,
@@ -182,12 +200,13 @@ function snapshot(): PlayerSnapshot {
     mode,
     volume,
     muted,
-    currentTime: pendingSeek ?? (audio && audioSongId === song?.id ? audio.currentTime : 0),
+    currentTime: pendingSeek ?? (activeAudio ? audio!.currentTime : 0),
     duration:
-      (audio && audioSongId === song?.id && Number.isFinite(audio.duration) ? audio.duration : 0) ||
+      (activeAudio && Number.isFinite(audio!.duration) ? audio!.duration : 0) ||
       song?.duration ||
       0,
     blocked,
+    resumeHint: resumeHint && resumeHint.songId === song?.id ? resumeHint : null,
   };
 }
 
@@ -226,9 +245,72 @@ interface StoredState {
 
 let lastSavedTime = 0;
 
+function persistSongPositions(): void {
+  try {
+    const entries = Array.from(songPositions.entries())
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, HISTORY_POSITIONS_MAX);
+    const data: Record<string, { t: number; at: number }> = {};
+    for (const [id, item] of entries) data[id] = item;
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    /* 隐私模式写不进去，忽略 */
+  }
+}
+
+function loadSongPositions(): void {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw) as Record<string, { t?: number; at?: number }>;
+    for (const [id, item] of Object.entries(data)) {
+      if (!findSong(id)) continue;
+      if (typeof item?.t === 'number' && Number.isFinite(item.t) && item.t >= HISTORY_MIN_SEC) {
+        songPositions.set(id, {
+          t: item.t,
+          at: typeof item.at === 'number' && Number.isFinite(item.at) ? item.at : 0,
+        });
+      }
+    }
+  } catch {
+    /* 坏数据忽略 */
+  }
+}
+
+function clearSongPosition(id: string | null): void {
+  if (!id || !songPositions.delete(id)) return;
+  persistSongPositions();
+}
+
+function recordSongPosition(id: string | null, time: number, duration?: number, ended = false): void {
+  if (!id) return;
+  const nearEnd = Boolean(duration && duration > HISTORY_END_MARGIN && time >= duration - HISTORY_END_MARGIN);
+  if (ended || nearEnd) {
+    clearSongPosition(id);
+    return;
+  }
+  if (!Number.isFinite(time) || time < HISTORY_MIN_SEC) return;
+  songPositions.set(id, { t: Math.round(time * 10) / 10, at: Date.now() });
+  persistSongPositions();
+}
+
+function getSongPosition(id: string, duration?: number): number | null {
+  const entry = songPositions.get(id);
+  if (!entry) return null;
+  if (duration && duration > HISTORY_END_MARGIN && entry.t >= duration - HISTORY_END_MARGIN) {
+    clearSongPosition(id);
+    return null;
+  }
+  return entry.t >= HISTORY_MIN_SEC ? entry.t : null;
+}
+
 function save(): void {
-  const { currentTime, playing } = snapshot();
+  const { currentTime, duration, playing } = snapshot();
   lastSavedTime = currentTime;
+  if (songId) {
+    if (audio?.ended) clearSongPosition(songId);
+    else if (currentTime >= HISTORY_MIN_SEC) recordSongPosition(songId, currentTime, duration, false);
+  }
   try {
     const payload: StoredState = {
       playlistId,
@@ -247,6 +329,7 @@ function save(): void {
 
 /** 只在上次正在播放且歌曲仍在歌单里时请求自动续播。 */
 function restore(): boolean {
+  loadSongPositions();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return false;
@@ -264,6 +347,7 @@ function restore(): boolean {
       const duration = currentSong()?.duration;
       if (typeof time === 'number' && Number.isFinite(time) && time > 0 && (!duration || time < duration + 1)) {
         pendingSeek = time;
+        recordSongPosition(data.songId, time, duration, false);
       }
       return data.playing === true;
     }
@@ -534,17 +618,29 @@ function ensureAudio(): HTMLAudioElement | null {
   applyGain(targetVolume());
 
   audio.addEventListener('timeupdate', () => {
+    if (!audioMetaReady) return;
+    if (resumeHint && resumeHint.songId === songId && audio!.currentTime >= resumeHint.time) {
+      resumeHint = null;
+      emit('change');
+    }
     emit('tick');
     updateMediaPosition();
     // 后台进程可能直接被系统回收，播放中每隔约 5 秒留一次进度。
     if (!audio!.paused && pendingSeek === null && Math.abs(audio!.currentTime - lastSavedTime) >= 5) save();
   });
   audio.addEventListener('loadedmetadata', () => {
+    audioMetaReady = true;
     if (pendingSeek !== null) {
       // 音源可能已被替换，过期的进度不能让新音源一加载就跳到结尾。
       const target = pendingSeek >= audio!.duration ? 0 : pendingSeek;
       pendingSeek = null;
       audio!.currentTime = target;
+    }
+    if (resumeHint && resumeHint.songId === songId && Number.isFinite(audio!.duration)) {
+      if (resumeHint.time >= audio!.duration - HISTORY_END_MARGIN) {
+        clearSongPosition(songId);
+        resumeHint = null;
+      }
     }
     emit('change');
   });
@@ -557,11 +653,17 @@ function ensureAudio(): HTMLAudioElement | null {
   // 真的出声了才接管元素：跨域音频拿不到 CORS 时接管 = 整段静音，见 connectSource()
   audio.addEventListener('playing', () => connectSource());
   audio.addEventListener('pause', () => {
+    if (switchingAudio) return;
     save();
     emit('change');
   });
-  audio.addEventListener('seeked', save);
+  audio.addEventListener('seeked', () => {
+    if (switchingAudio || !audioMetaReady) return;
+    save();
+  });
   audio.addEventListener('ended', () => {
+    clearSongPosition(songId);
+    if (resumeHint?.songId === songId) resumeHint = null;
     if (mode === 'one') {
       audio!.currentTime = 0;
       void audio!.play().catch(() => {});
@@ -574,6 +676,7 @@ function ensureAudio(): HTMLAudioElement | null {
     // 还没接管元素时先退回「元素原生出声」——这一首没有频谱律动，但至少有声音。
     if (!mediaCorsBlocked && !sourceNode && audio!.crossOrigin === 'anonymous') {
       mediaCorsBlocked = true;
+      audioMetaReady = false;
       audio!.removeAttribute('crossorigin');
       const song = audioSongId ? findSong(audioSongId) : null;
       if (song) {
@@ -599,7 +702,9 @@ function ensureAudio(): HTMLAudioElement | null {
  * 线上反而拿不到授权（缓存 key 里没有 Origin，两边会撞在一起）。
  * 哪天 CORS 配置再变，把版本号 +1 即可。
  */
-const MEDIA_CORS_TAG = location.hostname.endsWith('melodyxz.top') ? 'cors=3' : 'dev=3';
+const MEDIA_CORS_TAG = location.hostname.endsWith('melodyxz.top')
+  ? 'cors=3'
+  : `dev=3&o=${encodeURIComponent(location.origin)}`;
 
 function audioSrc(url: string): string {
   try {
@@ -620,8 +725,30 @@ function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean;
   const { autoplay = true, remember = true } = options;
   const owner = findPlaylistOf(id);
   const previous = songId;
-  if (previous !== id) pendingSeek = null;
-  if (options.startAt !== undefined) pendingSeek = options.startAt;
+  const switching = Boolean(previous && previous !== id);
+
+  if (switching) {
+    const prevSong = findSong(previous!);
+    const prevTime =
+      pendingSeek ?? (audio && audioSongId === previous && audioMetaReady ? audio.currentTime : 0);
+    const prevDuration =
+      (audio && audioSongId === previous && audioMetaReady && Number.isFinite(audio.duration)
+        ? audio.duration
+        : 0) ||
+      prevSong?.duration ||
+      0;
+    recordSongPosition(previous!, prevTime, prevDuration, Boolean(audio?.ended));
+    pendingSeek = null;
+  }
+
+  if (options.startAt !== undefined) {
+    pendingSeek = options.startAt;
+    resumeHint = null;
+  } else if (switching) {
+    const saved = getSongPosition(id, song.duration);
+    resumeHint = saved !== null ? { songId: id, time: saved } : null;
+  }
+
   if (owner) playlistId = owner.id;
   songId = id;
   blocked = false;
@@ -637,14 +764,22 @@ function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean;
   applyGain(targetVolume());
 
   if (audioSongId !== id) {
+    switchingAudio = true;
     audioSongId = id;
+    audioMetaReady = false;
     // 上一首要是因为 CORS 降级过，换歌时重新给一次机会
     mediaCorsBlocked = false;
+    el.pause();
     el.setAttribute('crossorigin', 'anonymous');
     // play() 获准时会自行加载。自动续播被拦时，等用户点击再请求音频。
     el.preload = autoplay ? 'none' : 'auto';
     el.src = audioSrc(song.src);
-    el.currentTime = 0;
+    try {
+      el.currentTime = 0;
+    } catch {
+      /* 未加载元数据时部分浏览器禁止写 currentTime */
+    }
+    switchingAudio = false;
   } else if (options.startAt !== undefined && el.readyState > 0) {
     pendingSeek = null;
     el.currentTime = options.startAt < el.duration ? options.startAt : 0;
@@ -783,6 +918,7 @@ export function seek(seconds: number): void {
   if (!el || !Number.isFinite(seconds)) return;
   const target = Math.max(0, seconds);
   const song = currentSong();
+  resumeHint = null;
 
   // 这首歌还没加载过（刚进页面、一直没按播放）：先把音源挂上，
   // 位置记在 pendingSeek 里，metadata 到了再真跳 —— 否则点歌词没反应。
@@ -794,7 +930,7 @@ export function seek(seconds: number): void {
   }
 
   // 元数据还没到（readyState = HAVE_NOTHING）时 currentTime 是写不进去的
-  if (el.readyState === 0) {
+  if (el.readyState === 0 || !audioMetaReady) {
     pendingSeek = target;
     el.preload = 'auto';
     save();
@@ -805,6 +941,19 @@ export function seek(seconds: number): void {
   pendingSeek = null;
   el.currentTime = Math.min(target, Number.isFinite(el.duration) ? el.duration : target);
   save();
+  emit('change');
+}
+
+export function applyResumeHint(): void {
+  if (!resumeHint || resumeHint.songId !== songId) return;
+  const target = resumeHint.time;
+  resumeHint = null;
+  seek(target);
+}
+
+export function dismissResumeHint(): void {
+  if (!resumeHint) return;
+  resumeHint = null;
   emit('change');
 }
 

@@ -192,6 +192,23 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
                       <div class="mu-progress__fill" data-mu-fill />
                     </div>
                     <span class="mu-progress__knob" />
+                    <span class="mu-progress__mark" data-mu-history-mark hidden aria-hidden="true" />
+                    <div class="mu-history-tip" data-mu-history-tip data-scrub-ignore hidden role="status">
+                      <button type="button" class="mu-history-tip__jump" data-mu-history-jump>
+                        <Icon name="material-symbols:history-rounded" class="h-3.5 w-3.5 shrink-0" />
+                        <span>上次听到</span>
+                        <strong data-mu-history-time>0:00</strong>
+                      </button>
+                      <button
+                        type="button"
+                        class="mu-history-tip__close"
+                        data-mu-history-close
+                        aria-label="关闭历史播放位置提示"
+                        title="关闭"
+                      >
+                        <Icon name="material-symbols:close-rounded" class="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <span class="mu-progress__time mu-progress__time--end" data-mu-total>
                     {formatTime(firstSong?.duration ?? 0)}

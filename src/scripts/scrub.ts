@@ -25,34 +25,150 @@ export function bindScrubber(
   onRatio: (ratio: number) => void,
   options: { onStart?: () => void; onEnd?: (ratio: number) => void } = {},
 ): void {
+  let dragging = false;
+  let activePointerId: number | null = null;
+  let activeTouchId: number | null = null;
   let last = 0;
 
-  const ratioOf = (event: PointerEvent): number => {
+  const isIgnoredTarget = (target: EventTarget | null): boolean =>
+    Boolean(target instanceof Element && target.closest('[data-scrub-ignore]'));
+
+  const ratioOfX = (clientX: number): number => {
     const rect = el.getBoundingClientRect();
     if (!rect.width) return 0;
-    return clamp01((event.clientX - rect.left) / rect.width);
+    return clamp01((clientX - rect.left) / rect.width);
   };
 
-  el.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    event.preventDefault();
-    el.setPointerCapture(event.pointerId);
+  const updateX = (clientX: number): void => {
+    const next = ratioOfX(clientX);
+    if (Math.abs(next - last) < 0.0001) return;
+    last = next;
+    onRatio(last);
+  };
+
+  const findTouch = (list: TouchList): Touch | null => {
+    if (activeTouchId === null) return list[0] ?? null;
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i]!.identifier === activeTouchId) return list[i]!;
+    }
+    return null;
+  };
+
+  const onPointerMove = (event: PointerEvent): void => {
+    if (!dragging || activePointerId === null || event.pointerId !== activePointerId) return;
+    if (!document.contains(el)) {
+      finishDrag();
+      return;
+    }
+    updateX(event.clientX);
+  };
+
+  const onPointerEnd = (event: PointerEvent): void => {
+    if (!dragging || activePointerId === null || event.pointerId !== activePointerId) return;
+    finishDrag();
+  };
+
+  const onPointerCancel = (event: PointerEvent): void => {
+    if (!dragging || activePointerId === null || event.pointerId !== activePointerId) return;
+    // 部分移动端浏览器在触摸刚开始时会误触发 pointercancel，若触摸仍在进行则交由 touch 事件接管
+    if (activeTouchId !== null) {
+      activePointerId = null;
+      return;
+    }
+    finishDrag();
+  };
+
+  const onTouchMove = (event: TouchEvent): void => {
+    if (!dragging) return;
+    if (!document.contains(el)) {
+      finishDrag();
+      return;
+    }
+    if (event.cancelable) event.preventDefault();
+    const touch = findTouch(event.touches) ?? findTouch(event.changedTouches);
+    if (touch) updateX(touch.clientX);
+  };
+
+  const onTouchEnd = (event: TouchEvent): void => {
+    if (!dragging) return;
+    const touch = findTouch(event.changedTouches);
+    if (!touch && event.touches.length > 0) return;
+    if (touch) updateX(touch.clientX);
+    finishDrag();
+  };
+
+  const detachWindow = (): void => {
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerEnd);
+    window.removeEventListener('pointercancel', onPointerCancel);
+    window.removeEventListener('touchmove', onTouchMove);
+    window.removeEventListener('touchend', onTouchEnd);
+    window.removeEventListener('touchcancel', onTouchEnd);
+  };
+
+  const attachWindow = (): void => {
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd);
+    window.addEventListener('touchcancel', onTouchEnd);
+  };
+
+  const startDrag = (clientX: number): void => {
+    dragging = true;
+    attachWindow();
     options.onStart?.();
-    last = ratioOf(event);
+    last = ratioOfX(clientX);
     onRatio(last);
-  });
+  };
 
-  el.addEventListener('pointermove', (event) => {
-    if (!el.hasPointerCapture(event.pointerId)) return;
-    last = ratioOf(event);
-    onRatio(last);
-  });
-
-  const end = (event: PointerEvent): void => {
-    if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+  const finishDrag = (): void => {
+    if (!dragging) return;
+    const pointerId = activePointerId;
+    dragging = false;
+    activePointerId = null;
+    activeTouchId = null;
+    detachWindow();
+    if (pointerId !== null) {
+      try {
+        if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
+      } catch {
+        /* 触屏或已脱离文档时忽略 */
+      }
+    }
     options.onEnd?.(last);
   };
 
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
+  el.addEventListener('pointerdown', (event) => {
+    if (dragging || isIgnoredTarget(event.target)) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (event.cancelable) event.preventDefault();
+    activePointerId = event.pointerId;
+    if (event.pointerType !== 'touch') {
+      try {
+        el.setPointerCapture(event.pointerId);
+      } catch {
+        /* 部分浏览器不允许捕获，由 window 监听兜底 */
+      }
+    }
+    startDrag(event.clientX);
+  });
+
+  el.addEventListener(
+    'touchstart',
+    (event) => {
+      if (isIgnoredTarget(event.target)) return;
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      if (event.cancelable) event.preventDefault();
+      if (dragging) {
+        if (activeTouchId === null) activeTouchId = touch.identifier;
+        return;
+      }
+      activeTouchId = touch.identifier;
+      startDrag(touch.clientX);
+    },
+    { passive: false },
+  );
 }

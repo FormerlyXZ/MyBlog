@@ -432,7 +432,9 @@ export function corsMediaUrl(url: string, version = 3): string {
     const parsed = new URL(url, base);
     if (typeof location !== 'undefined' && parsed.origin === location.origin) return url;
     const isProd = typeof location !== 'undefined' && location.hostname.endsWith('melodyxz.top');
-    const tag = `${isProd ? 'cors' : 'dev'}=${version}`;
+    const tag = isProd
+      ? `cors=${version}`
+      : `dev=${version}${typeof location !== 'undefined' ? `&o=${encodeURIComponent(location.origin)}` : ''}`;
     if (url.includes(`?${tag}`) || url.includes(`&${tag}`)) return url;
     const sep = url.includes('?') ? '&' : '?';
     return `${url}${sep}${tag}`;

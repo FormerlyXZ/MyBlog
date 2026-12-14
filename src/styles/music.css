@@ -1079,6 +1079,10 @@
   align-items: center;
   cursor: pointer;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .mu-progress__rail {
@@ -1088,6 +1092,7 @@
   border-radius: 999px;
   background: oklch(var(--bc) / 12%);
   overflow: hidden;
+  pointer-events: none;
 }
 
 .mu-progress__fill {
@@ -1096,6 +1101,7 @@
   width: var(--val, 0%);
   border-radius: 999px;
   background: linear-gradient(90deg, oklch(var(--p) / 70%), oklch(var(--p)));
+  pointer-events: none;
 }
 
 /* 拖动时出现的软头 */
@@ -1123,7 +1129,147 @@
 }
 
 .mu-progress.is-scrubbing .mu-progress__knob {
-  transform: translate(-50%, -50%) scale(1.15);
+  transform: translate(-50%, -50%) scale(1.22);
+}
+
+/* 切歌后历史播放位置标记点与提示气泡 */
+.mu-progress__mark {
+  position: absolute;
+  left: var(--history-pos, 0%);
+  top: 50%;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 2px oklch(var(--p) / 72%),
+    0 0 10px oklch(var(--p) / 75%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.mu-progress__mark[hidden] {
+  display: none;
+}
+
+.mu-history-tip {
+  position: absolute;
+  left: var(--tip-x, var(--history-pos, 50%));
+  bottom: calc(50% + 0.68rem);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 96%);
+  color: oklch(22% 0.02 var(--mu-hue, 265));
+  border: 1px solid rgb(255 255 255 / 80%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 10px 26px -8px rgb(0 0 0 / 48%),
+    0 2px 8px rgb(0 0 0 / 22%);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  transform-origin: bottom center;
+  animation: mu-history-tip-in 0.28s var(--mp-ease) both;
+}
+
+.mu-history-tip[hidden] {
+  display: none;
+}
+
+.mu-history-tip::after {
+  content: '';
+  position: absolute;
+  left: var(--arrow-x, 50%);
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  background: rgb(255 255 255 / 96%);
+  border-right: 1px solid rgb(0 0 0 / 6%);
+  border-bottom: 1px solid rgb(0 0 0 / 6%);
+  border-radius: 1px;
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.mu-history-tip__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.32rem 0.45rem 0.32rem 0.62rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  border-radius: 999px 0 0 999px;
+  transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mu-history-tip__jump strong {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: oklch(14% 0.015 var(--mu-hue, 265));
+}
+
+.mu-history-tip__jump:hover {
+  background: rgb(0 0 0 / 6%);
+}
+
+.mu-history-tip__close {
+  display: inline-grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  margin-right: 0.14rem;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 0 999px 999px 0;
+  background: none;
+  color: rgb(0 0 0 / 48%);
+  cursor: pointer;
+  transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mu-history-tip__close:hover {
+  color: rgb(0 0 0 / 85%);
+  background: rgb(0 0 0 / 6%);
+}
+
+@keyframes mu-history-tip-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .mu-progress__track {
+    height: 2.35rem;
+    margin-block: -0.6rem;
+  }
+
+  .mu-progress__knob {
+    width: 0.85rem;
+    height: 0.85rem;
+    opacity: 0.92;
+  }
+
+  .mu-volume__track {
+    height: 2rem;
+    margin-block: -0.5rem;
+  }
 }
 
 /* ---------- 控制按钮排 ---------- */
@@ -1235,6 +1381,10 @@
   align-items: center;
   cursor: pointer;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .mu-volume__rail {
@@ -1243,6 +1393,7 @@
   border-radius: 999px;
   background: oklch(var(--bc) / 12%);
   overflow: hidden;
+  pointer-events: none;
 }
 
 .mu-volume__fill {
@@ -1250,6 +1401,7 @@
   width: var(--val, 80%);
   border-radius: 999px;
   background: oklch(var(--bc) / 45%);
+  pointer-events: none;
 }
 
 .mu-volume:hover .mu-volume__fill {
@@ -1634,6 +1786,7 @@
   .mu-word {
     text-shadow: none;
     mask-image: linear-gradient(to right, #000 var(--mu-sung, 0%), rgb(0 0 0 / 50%) var(--mu-sung, 0%));
+    -webkit-mask-image: linear-gradient(to right, #000 var(--mu-sung, 0%), rgb(0 0 0 / 50%) var(--mu-sung, 0%));
   }
 }
 
@@ -1921,12 +2074,41 @@
   font-weight: 500;
   color: oklch(var(--bc) / 63%);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   transition:
     transform 0.5s var(--mp-ease) var(--mu-line-delay, 0s),
     color 0.3s ease,
     font-size 0.3s ease;
+}
+
+.mu-bar-line__text {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mu-bar-line.is-active.is-overflowing .mu-bar-line__text {
+  display: inline-block;
+  overflow: visible;
+  text-overflow: clip;
+  will-change: transform;
+}
+
+.mu-bar-line.is-active.is-overflowing.has-fade-right:not(.has-fade-left) {
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.75rem), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.75rem), transparent 100%);
+}
+
+.mu-bar-line.is-active.is-overflowing.has-fade-left:not(.has-fade-right) {
+  mask-image: linear-gradient(to right, transparent 0, #000 1.75rem, #000 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 1.75rem, #000 100%);
+}
+
+.mu-bar-line.is-active.is-overflowing.has-fade-left.has-fade-right {
+  mask-image: linear-gradient(to right, transparent 0, #000 1.75rem, #000 calc(100% - 1.75rem), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 1.75rem, #000 calc(100% - 1.75rem), transparent 100%);
 }
 
 .mu-lyricbar__inner.is-instant .mu-bar-line {
@@ -2164,7 +2346,8 @@ html.mu-fs-lock body {
 
 [data-music-page]:not([data-mu-fsm='0']) .mu-progress__track {
   grid-area: 1 / 1 / 2 / -1;
-  height: 2rem;
+  height: 2.35rem;
+  margin-block: 0;
 }
 
 [data-music-page]:not([data-mu-fsm='0']) .mu-progress__rail {
@@ -2262,7 +2445,7 @@ html.mu-fs-lock body {
   [data-music-page]:not([data-mu-fsm='0']) .mu-fs-ctl__body {
     display: block;
     min-height: 0;
-    overflow: hidden;
+    overflow: visible;
     transition: opacity 220ms ease, transform 320ms var(--fs-control-ease);
   }
 
@@ -2275,6 +2458,7 @@ html.mu-fs-lock body {
   }
 
   [data-music-page][data-mu-fsm='3'] .mu-fs-ctl__body {
+    overflow: hidden;
     opacity: 0;
     transform: translateY(0.8rem);
   }
@@ -2761,7 +2945,8 @@ html.mu-fs-lock body {
   .mp-panel__cover,
   .mu-glass__veil,
   .mu-stage,
-  .mu-side {
+  .mu-side,
+  .mu-history-tip {
     animation: none !important;
   }
 
@@ -2770,6 +2955,7 @@ html.mu-fs-lock body {
   .tt__arm,
   .mu-tabs__pill,
   .mu-jump,
+  .mu-history-tip,
   .mu-lyric,
   [data-music-page] :is(.mu-player-page, .mu-full-lyrics, .mu-fs-ctl, .mu-fs-ctl__body, .mu-queue),
   .mu-queue::backdrop {

@@ -19,7 +19,9 @@ import { bindSongActions } from './song-actions';
 import { parseLyrics } from '../utils/lyrics';
 import { attachWordTimings, highlightWords, type LyricLine, type WordTimings } from './lyric-words';
 import {
+  applyResumeHint,
   cycleMode,
+  dismissResumeHint,
   formatTime,
   getState,
   likedSongs,
@@ -65,7 +67,15 @@ let lyricBarEl: HTMLElement | null = null;
 let barViewport: HTMLElement | null = null;
 let barInner: HTMLElement | null = null;
 let barEls: HTMLElement[] = [];
+let barTextEls: HTMLElement[] = [];
 let barShift = 0;
+
+/* ---- 全屏歌词预览条横向滚动（长句跟随逐字或时间进度滑动，不再截断成省略号） ---- */
+let barScrollIndex = -1;
+let barScrollContainerW = 0;
+let barScrollMax = 0;
+let barScrollX = 0;
+let barWordMetrics: Array<{ left: number; width: number }> | null = null;
 
 /* ---- 全屏：0 正常 / 1 全屏播放 / 2 全屏歌词 / 3 纯歌词 ---- */
 type FsStage = 0 | 1 | 2 | 3;
@@ -85,6 +95,16 @@ let onlyLiked = false;
 let renderHeart: (() => void) | undefined;
 let listKey = '';
 let scrubbing = false;
+
+/* ---- 进度条历史播放位置气泡 ---- */
+let historyMarkEl: HTMLElement | null = null;
+let historyTipEl: HTMLElement | null = null;
+let historyTimeEl: HTMLElement | null = null;
+let historyTipTimer = 0;
+let historyTipHovered = false;
+let historyTipKey = '';
+let historyTipRatio = 0;
+const HISTORY_TIP_MS = 8000;
 
 /** 歌词：按歌曲 id 存原始文本（来自页面那份带歌词的 payload） */
 const lyricsBySong = new Map<string, string>();
@@ -221,6 +241,71 @@ function renderProgress(state: PlayerSnapshot): void {
 
   const total = q<HTMLElement>('[data-mu-total]');
   if (total) total.textContent = formatTime(duration);
+}
+
+function clearHistoryTipTimer(): void {
+  window.clearTimeout(historyTipTimer);
+  historyTipTimer = 0;
+}
+
+function scheduleHistoryTipHide(ms = HISTORY_TIP_MS): void {
+  clearHistoryTipTimer();
+  if (historyTipHovered) return;
+  historyTipTimer = window.setTimeout(() => {
+    historyTipTimer = 0;
+    if (!isMounted() || historyTipHovered) return;
+    dismissResumeHint();
+  }, ms);
+}
+
+function positionHistoryTip(ratio = historyTipRatio): void {
+  const track = q<HTMLElement>('[data-mu-seek]');
+  if (!track || !historyTipEl || historyTipEl.hidden) return;
+  const trackW = track.clientWidth;
+  const tipW = historyTipEl.offsetWidth;
+  if (!trackW || !tipW) return;
+
+  const rawX = clamp01(ratio) * trackW;
+  const half = tipW / 2;
+  const minCenter = Math.min(half, trackW / 2);
+  const maxCenter = Math.max(minCenter, trackW - half);
+  const centerX = clamp(rawX, minCenter, maxCenter);
+  const arrowX = clamp(rawX - (centerX - half), 14, Math.max(14, tipW - 14));
+
+  historyTipEl.style.setProperty('--tip-x', `${centerX.toFixed(1)}px`);
+  historyTipEl.style.setProperty('--arrow-x', `${arrowX.toFixed(1)}px`);
+}
+
+function renderHistoryHint(state: PlayerSnapshot): void {
+  const track = q<HTMLElement>('[data-mu-seek]');
+  if (!track || !historyMarkEl || !historyTipEl) return;
+
+  const hint = state.resumeHint && state.resumeHint.songId === state.songId ? state.resumeHint : null;
+  const duration = state.duration || 0;
+  const valid = Boolean(hint && duration > 0 && hint.time > 0 && hint.time < duration);
+
+  if (!valid || !hint) {
+    historyMarkEl.hidden = true;
+    historyTipEl.hidden = true;
+    historyTipKey = '';
+    clearHistoryTipTimer();
+    return;
+  }
+
+  const ratio = clamp01(hint.time / duration);
+  historyTipRatio = ratio;
+  track.style.setProperty('--history-pos', `${(ratio * 100).toFixed(2)}%`);
+  if (historyTimeEl) historyTimeEl.textContent = formatTime(hint.time);
+
+  const key = `${hint.songId}:${Math.round(hint.time)}`;
+  historyMarkEl.hidden = false;
+  historyTipEl.hidden = false;
+  positionHistoryTip(ratio);
+
+  if (key !== historyTipKey) {
+    historyTipKey = key;
+    scheduleHistoryTipHide();
+  }
 }
 
 function renderControls(state: PlayerSnapshot): void {
@@ -506,7 +591,10 @@ function glideShift(glide: Glide, from: number, to: number, commit: (value: numb
 function settleAfterSeek(): void {
   if (!isMounted()) return;
   if (currentView === 'lyrics' || fsStage >= 2) realign(true, 'glide');
-  if (fsStage === 1) syncLyricBar(true, 'glide');
+  if (fsStage === 1) {
+    syncLyricBar(true, 'glide');
+    syncBarScroll(getState().currentTime, true);
+  }
 }
 
 /* ---- 位移：容器 + 错峰归位 ----
@@ -670,9 +758,17 @@ function syncActive(time: number, mode: MoveMode = 'auto'): void {
   if (active !== lyricActive) setActive(active, mode);
   // 时间轴可能在这句播放途中才加载完。
   if (!wordHighlight && activeEl && lyricLines[active]?.words) {
-    wordHighlight = highlightWords(lyricLines[active]!, activeEl.querySelector('.mu-lyric__row'), barEls[active]);
+    wordHighlight = highlightWords(
+      lyricLines[active]!,
+      activeEl.querySelector('.mu-lyric__row'),
+      barTextEls[active],
+    );
+    if (fsStage === 1 && !desktopPlayer.matches) measureBarScroll();
   }
   wordHighlight?.sync(time);
+  if (fsStage === 1 && !desktopPlayer.matches && !scrubbing) {
+    syncBarScroll(time, mode === 'glide');
+  }
 }
 
 /* ---- 全屏播放页：歌名下方的那 3 行歌词 ----
@@ -700,7 +796,120 @@ function applyBarShift(): void {
   if (barInner) barInner.style.transform = `translate3d(0, ${barShift.toFixed(2)}px, 0)`;
 }
 
+function resetBarScroll(index?: number): void {
+  const targetIndex = index ?? barScrollIndex;
+  if (targetIndex >= 0) {
+    const lineEl = barEls[targetIndex];
+    const textEl = barTextEls[targetIndex];
+    lineEl?.classList.remove('is-overflowing', 'has-fade-left', 'has-fade-right');
+    if (textEl) textEl.style.transform = '';
+  }
+  barScrollIndex = -1;
+  barScrollContainerW = 0;
+  barScrollMax = 0;
+  barScrollX = 0;
+  barWordMetrics = null;
+}
+
+/** 测量当前激活行在预览条里是否超长；超长时缓存字词位置，供每帧零回流横向滚动。 */
+function measureBarScroll(): void {
+  if (fsStage !== 1 || desktopPlayer.matches || lyricActive < 0) return;
+  const lineEl = barEls[lyricActive];
+  const textEl = barTextEls[lyricActive];
+  if (!lineEl || !textEl) return;
+
+  if (barScrollIndex !== lyricActive && barScrollIndex >= 0) {
+    resetBarScroll(barScrollIndex);
+  }
+
+  const containerW = lineEl.clientWidth;
+  if (!containerW) return;
+
+  const overflow = Math.max(0, textEl.scrollWidth - containerW);
+  const overflowing = overflow > 2;
+  lineEl.classList.toggle('is-overflowing', overflowing);
+
+  barScrollIndex = lyricActive;
+  barScrollContainerW = containerW;
+  barScrollMax = overflowing ? overflow : 0;
+
+  if (!overflowing) {
+    barScrollX = 0;
+    barWordMetrics = null;
+    textEl.style.transform = '';
+    lineEl.classList.remove('has-fade-left', 'has-fade-right');
+    return;
+  }
+
+  // 切到 inline-block 后用实际渲染宽再校验一次，并缓存每个逐字 span 的偏移
+  const realOverflow = Math.max(0, textEl.scrollWidth - containerW);
+  barScrollMax = realOverflow > 2 ? realOverflow : 0;
+  const spans = wordHighlight?.spansFor(textEl) ?? null;
+  barWordMetrics = spans?.length
+    ? spans.map((span) => ({ left: span.offsetLeft, width: span.offsetWidth }))
+    : null;
+}
+
+function syncBarScroll(time: number, instant = false): void {
+  if (fsStage !== 1 || desktopPlayer.matches || lyricActive < 0) return;
+
+  const lineChanged = barScrollIndex !== lyricActive;
+  if (lineChanged || (barScrollContainerW === 0 && (barViewport?.clientWidth ?? 0) > 0)) {
+    measureBarScroll();
+  }
+  if (barScrollMax <= 0) return;
+
+  const lineEl = barEls[lyricActive];
+  const textEl = barTextEls[lyricActive];
+  const line = lyricLines[lyricActive];
+  if (!lineEl || !textEl || !line) return;
+
+  let targetX = 0;
+  if (line.words && barWordMetrics && barWordMetrics.length === line.words.length) {
+    const ms = time * 1000;
+    let headX = 0;
+    for (let i = 0; i < line.words.length; i += 1) {
+      const [, start, end] = line.words[i]!;
+      const metric = barWordMetrics[i]!;
+      if (ms < start) break;
+      if (ms >= end) {
+        headX = metric.left + metric.width;
+      } else {
+        const frac = (ms - start) / Math.max(1, end - start);
+        headX = metric.left + metric.width * frac;
+        break;
+      }
+    }
+    targetX = clamp(headX - barScrollContainerW * 0.46, 0, barScrollMax);
+  } else {
+    const start = line.time ?? 0;
+    let end = getState().duration || start + 6;
+    for (let i = lyricActive + 1; i < lyricLines.length; i += 1) {
+      if (lyricLines[i]!.time !== null) {
+        end = lyricLines[i]!.time!;
+        break;
+      }
+    }
+    const lineDur = Math.max(0.8, end - start);
+    const holdIn = Math.min(0.65, lineDur * 0.14);
+    const scrollSpan = Math.max(0.5, Math.min(lineDur * 0.76, Math.max(2.2, barScrollMax / 38 + 1.1)));
+    targetX = barScrollMax * clamp01((time - start - holdIn) / scrollSpan);
+  }
+
+  if (instant || lineChanged) {
+    barScrollX = targetX;
+  } else {
+    const diff = targetX - barScrollX;
+    barScrollX = Math.abs(diff) < 0.25 ? targetX : barScrollX + diff * 0.18;
+  }
+
+  textEl.style.transform = `translate3d(${-barScrollX.toFixed(2)}px, 0, 0)`;
+  lineEl.classList.toggle('has-fade-left', barScrollX > 2);
+  lineEl.classList.toggle('has-fade-right', barScrollX < barScrollMax - 2);
+}
+
 function markBarActive(index: number): void {
+  if (barScrollIndex >= 0 && barScrollIndex !== index) resetBarScroll(barScrollIndex);
   for (let i = 0; i < barEls.length; i += 1) {
     barEls[i]!.classList.toggle('is-active', i === index);
     barEls[i]!.classList.toggle('is-past', index >= 0 && i < index);
@@ -711,11 +920,13 @@ function markBarActive(index: number): void {
 function renderLyricBar(): void {
   if (!lyricBarEl || !barInner) return;
 
+  resetBarScroll();
   const has = lyricLines.length > 0;
   lyricBarEl.classList.toggle('is-empty', !has);
   if (!has) {
     barInner.innerHTML = '';
     barEls = [];
+    barTextEls = [];
     barShift = 0;
     return;
   }
@@ -723,12 +934,14 @@ function renderLyricBar(): void {
   barInner.innerHTML = lyricLines
     .map(
       (_line, index) =>
-        `<span class="mu-bar-line" data-bl="${index}">${escapeHtml(barText(index) || '♪')}</span>`,
+        `<span class="mu-bar-line" data-bl="${index}"><span class="mu-bar-line__text">${escapeHtml(barText(index) || '♪')}</span></span>`,
     )
     .join('');
   barEls = Array.from(barInner.querySelectorAll<HTMLElement>('[data-bl]'));
+  barTextEls = Array.from(barInner.querySelectorAll<HTMLElement>('.mu-bar-line__text'));
 
   markBarActive(lyricActive);
+  measureBarScroll();
   barShift = barCentreShift(lyricActive >= 0 ? lyricActive : 0);
   applyBarShift();
   clearLineStagger(barInner, barEls);
@@ -739,6 +952,7 @@ function syncLyricBar(animate: boolean, mode: MoveMode = 'auto'): void {
   if (!barInner || !barEls.length) return;
 
   markBarActive(lyricActive);
+  measureBarScroll();
 
   const next = barCentreShift(lyricActive >= 0 ? lyricActive : 0);
   const delta = next - barShift;
@@ -1284,12 +1498,19 @@ function setFsStage(next: FsStage): void {
   if (on) {
     requestAnimationFrame(() => {
       if (!isMounted() || fsStage === 0) return;
+      positionHistoryTip();
       if (fsStage === 1 && !desktopPlayer.matches) {
         syncLyricBar(false);
+        syncActive(getState().currentTime);
+        syncBarScroll(getState().currentTime, true);
         return;
       }
       realign(false);
       syncActive(getState().currentTime);
+    });
+  } else {
+    requestAnimationFrame(() => {
+      if (isMounted()) positionHistoryTip();
     });
   }
   syncFrameLoop();
@@ -1407,6 +1628,7 @@ function render(state: PlayerSnapshot): void {
   renderCovers(state.song, state.playlist?.cover);
   renderNowPlaying(state);
   renderProgress(state);
+  renderHistoryHint(state);
   renderControls(state);
   renderPlaylists(state);
   renderList(state);
@@ -1438,6 +1660,9 @@ function bind(): void {
   lyricBarEl = q<HTMLElement>('[data-mu-lyricbar]');
   barViewport = q<HTMLElement>('[data-mu-lb-viewport]');
   barInner = q<HTMLElement>('[data-mu-lb-inner]');
+  historyMarkEl = q<HTMLElement>('[data-mu-history-mark]');
+  historyTipEl = q<HTMLElement>('[data-mu-history-tip]');
+  historyTimeEl = q<HTMLElement>('[data-mu-history-time]');
   sheet = q<HTMLDialogElement>('[data-mu-queue-dialog]');
   bgLayers = [
     q<HTMLElement>('[data-mu-bg="a"]'),
@@ -1481,6 +1706,31 @@ function bind(): void {
       switchView(view);
     });
   }
+
+  /* 历史播放位置气泡交互 */
+  q<HTMLElement>('[data-mu-history-jump]')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    clearHistoryTipTimer();
+    historyTipHovered = false;
+    applyResumeHint();
+    settleAfterSeek();
+  });
+  q<HTMLElement>('[data-mu-history-close]')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    clearHistoryTipTimer();
+    historyTipHovered = false;
+    dismissResumeHint();
+  });
+  historyTipEl?.addEventListener('pointerenter', (event) => {
+    if (event.pointerType !== 'mouse') return;
+    historyTipHovered = true;
+    clearHistoryTipTimer();
+  });
+  historyTipEl?.addEventListener('pointerleave', (event) => {
+    if (event.pointerType !== 'mouse') return;
+    historyTipHovered = false;
+    if (!historyTipEl?.hidden) scheduleHistoryTipHide(2600);
+  });
 
   /* 进度条：拖动中只画，松手才真正跳（否则每一像素都在重新解码） */
   const seekTrack = q<HTMLElement>('[data-mu-seek]');
@@ -1590,7 +1840,11 @@ function bind(): void {
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     updateSongTitles();
-    if (fsStage === 1) syncLyricBar(false);
+    positionHistoryTip();
+    if (fsStage === 1) {
+      syncLyricBar(false);
+      syncBarScroll(getState().currentTime, true);
+    }
     if (currentView !== 'lyrics') return;
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => realign(false), 120);
@@ -1681,7 +1935,10 @@ function bind(): void {
     void document.fonts.ready.then(() => {
       updateSongTitles();
       if (currentView === 'lyrics') realign(false);
-      if (fsStage === 1) syncLyricBar(false);
+      if (fsStage === 1) {
+        syncLyricBar(false);
+        syncBarScroll(getState().currentTime, true);
+      }
     });
   }
 }
@@ -1724,6 +1981,10 @@ function init(): void {
   lastCover = '';
   bgFlip = false;
   activeFilter = '';
+  historyTipKey = '';
+  historyTipHovered = false;
+  clearHistoryTipTimer();
+  resetBarScroll();
   if (filterInput) filterInput.value = '';
 
   if (el.dataset.muBound !== '1') {
@@ -1759,6 +2020,10 @@ onBeforeSwap(() => {
   unsubscribe = null;
   stopFrameLoop();
   stopGlides();
+  clearHistoryTipTimer();
+  historyTipHovered = false;
+  historyTipKey = '';
+  resetBarScroll();
   // 全屏 / 滚动锁不能带到下一个页面
   fsStage = 0;
   fsMode = 'none';

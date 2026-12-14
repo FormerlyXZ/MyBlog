@@ -80,6 +80,11 @@ export function highlightWords(line: LyricLine, ...targets: (Element | null | un
         for (const row of spans) row[i]!.style.setProperty('--mu-sung', percent + '%');
       });
     },
+    spansFor(target: Element | null | undefined): HTMLSpanElement[] | null {
+      if (!target) return null;
+      const index = rows.indexOf(target);
+      return index >= 0 ? spans[index]! : null;
+    },
     clear() {
       for (const row of rows) row.textContent = line.text;
     },
