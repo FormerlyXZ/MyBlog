@@ -10,15 +10,22 @@ import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
 import { parseLyrics } from '../src/utils/lyrics.ts';
 import { makeTimings, serializeTimings, sourceHash } from './lyrics/timings.mjs';
+import { isInstrumental, planBatches, timingDigest } from './lyrics/batches.mjs';
 
 const { values } = parseArgs({
   options: {
     write: { type: 'boolean' },
+    plan: { type: 'boolean' },
+    batch: { type: 'string' },
     song: { type: 'string' },
     language: { type: 'string', default: 'auto' },
     audio: { type: 'string' },
   },
 });
+const worker = values.batch !== undefined;
+if ((worker || values.plan) && (values.write || values.song || (worker && values.plan))) {
+  throw new Error('--batch 和 --plan 是独立的 CI 模式，不能与 --write 或 --song 混用');
+}
 if (values.audio && !values.song) throw new Error('--audio 需要同时指定 --song 对应的歌曲 ID');
 if (!['auto', 'zh', 'ja', 'yue'].includes(values.language)) throw new Error('语言选项支持 auto、zh、ja、yue');
 if (values.language !== 'auto' && !values.song) throw new Error('指定语言时请同时指定 --song');
@@ -33,6 +40,22 @@ const original = readFileSync(config, 'utf8');
 const songs = JSON.parse(original).playlists.flatMap((p) => p.songs);
 const before = existsSync(output) ? readFileSync(output, 'utf8') : '{}';
 const timings = JSON.parse(before);
+let selected = songs;
+const results = [];
+if (values.plan || worker) {
+  const groups = planBatches(songs, timings, process.env.LYRIC_PREVIEW === 'true');
+  if (values.plan) {
+    const batches = groups.map((group, index) => {
+      console.log('分组', index, group.seconds, '秒', group.songs.map(s => s.title).join(' / '));
+      return index;
+    });
+    console.log('待处理', groups.flatMap(group => group.songs).length, '首，分组', batches.length);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'batches=' + JSON.stringify(batches) + '\n');
+    process.exit(0);
+  }
+  if (!/^[0-3]$/.test(values.batch) || !groups[values.batch]) throw new Error('无效的任务分组');
+  selected = groups[values.batch].songs;
+}
 
 async function align(song, lines) {
   const temp = mkdtempSync(join(tmpdir(), 'blog-lyrics-'));
@@ -67,19 +90,23 @@ async function align(song, lines) {
 
 if (values.song && !songs.some((s) => s.id === values.song)) throw new Error('没有找到此歌曲 ID');
 let pending = 0, updated = 0, skipped = 0;
-for (const song of songs) {
+for (const song of selected) {
   if (values.song && song.id !== values.song) continue;
   const hash = sourceHash(song);
-  if (!values.song && timings[song.id]?.hash === hash) continue;
+  if (!worker && !values.song && timings[song.id]?.hash === hash) continue;
   const parsed = parseLyrics(song.lyrics || '');
   if (!parsed.synced) {
     console.log('缺少带时间轴的歌词，跳过', song.title);
     skipped++;
     continue;
   }
+  if (!values.song && isInstrumental(parsed.lines)) {
+    console.log('纯音乐，跳过', song.title);
+    continue;
+  }
   console.log(song.title, song.id);
   pending++;
-  if (!values.write) continue;
+  if (!values.write && !worker) continue;
   if (pending === 1) {
     if (!existsSync(python) || !existsSync(model)) throw new Error('未安装对齐环境，请查看 scripts/lyrics/README.md');
     const digest = createHash('sha256').update(readFileSync(model)).digest('hex');
@@ -89,7 +116,14 @@ for (const song of songs) {
   }
   try {
     const lines = await align(song, parsed.lines);
-    timings[song.id] = { hash, lines };
+    if (worker) {
+      results.push({ id: song.id, hash, lines, before: timingDigest(timings[song.id]) });
+      const file = 'batch-' + values.batch + '.json';
+      writeFileSync(file + '.tmp', JSON.stringify(results));
+      renameSync(file + '.tmp', file);
+    } else {
+      timings[song.id] = { hash, lines };
+    }
     updated++;
   } catch (error) {
     console.error(song.title, error.message);
@@ -97,7 +131,7 @@ for (const song of songs) {
   }
 }
 
-if (updated) {
+if (updated && !worker) {
   if (original !== readFileSync(config, 'utf8') || before !== (existsSync(output) ? readFileSync(output, 'utf8') : '{}')) {
     throw new Error('运行时音乐库或时间轴已被修改，取消写入');
   }

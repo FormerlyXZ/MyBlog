@@ -1,5 +1,6 @@
 """Align a local audio file with timestamped lyrics. See scripts/lyrics/README.md."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -191,7 +192,8 @@ def main(audio, model):
     ])
     waveform = np.frombuffer(buf, "<f4")
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 8
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    opts.intra_op_num_threads = min(8, cpus or 1)
     opts.inter_op_num_threads = 1
     session = ort.InferenceSession(model, sess_options=opts, providers=["CPUExecutionProvider"])
     result = combine(rows, emissions(session, waveform, 700, 100), emissions(session, waveform, 521, 70))
