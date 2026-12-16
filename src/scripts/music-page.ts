@@ -95,6 +95,9 @@ let activeFilter = '';
 let onlyLiked = false;
 let renderHeart: (() => void) | undefined;
 let listKey = '';
+let listReturnTimer = 0;
+let touchingList = false;
+const LIST_IDLE_MS = 4000;
 let scrubbing = false;
 
 /* ---- 进度条历史播放位置气泡 ---- */
@@ -386,6 +389,34 @@ function escapeAttr(value: string): string {
   return escapeHtml(value).replace(/'/g, '&#39;');
 }
 
+/** 只滚动普通歌单，避免 scrollIntoView 把整页也带走。 */
+function centerCurrentSong(animate = true): void {
+  window.clearTimeout(listReturnTimer);
+  if (!listEl || touchingList || fsStage !== 0 || currentView !== 'list' || !isMounted()) return;
+  const current = listEl.querySelector<HTMLElement>('[aria-current="true"]');
+  if (!current || !listEl.clientHeight) return;
+
+  const list = listEl.getBoundingClientRect();
+  const row = current.getBoundingClientRect();
+  const top = clamp(
+    listEl.scrollTop + row.top - list.top + (row.height - list.height) / 2,
+    0,
+    listEl.scrollHeight - listEl.clientHeight,
+  );
+  if (Math.abs(top - listEl.scrollTop) < 1) return;
+  listEl.scrollTo({ top, behavior: animate && !reducedMotion.matches ? 'smooth' : 'instant' });
+}
+
+function scheduleListReturn(): void {
+  window.clearTimeout(listReturnTimer);
+  if (touchingList || fsStage !== 0 || currentView !== 'list') return;
+  listReturnTimer = window.setTimeout(() => {
+    // 键盘正在逐项选歌时保留焦点所在的位置。
+    if (listEl?.querySelector('[data-song]:focus-visible:not([aria-current])')) return;
+    centerCurrentSong();
+  }, LIST_IDLE_MS);
+}
+
 function renderList(state: PlayerSnapshot): void {
   if (!listEl) return;
   if (onlyLiked && !getSession()) onlyLiked = false;
@@ -413,6 +444,7 @@ function renderList(state: PlayerSnapshot): void {
     return;
   }
   listKey = key;
+  window.clearTimeout(listReturnTimer);
 
   if (!visible.length) {
     listEl.innerHTML = '<div class="mu-empty">' +
@@ -443,6 +475,7 @@ function renderList(state: PlayerSnapshot): void {
     })
     .join('');
   updateSongTitles();
+  if (!keyword) centerCurrentSong(false);
 }
 
 const portraitPhone = () => window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
@@ -1338,6 +1371,8 @@ function readLyricSize(): void {
 /* ---------------- 视图切换 ---------------- */
 
 function switchView(view: 'list' | 'lyrics'): void {
+  window.clearTimeout(listReturnTimer);
+  touchingList = false;
   if (view !== currentView) resetManual();
   currentView = view;
   if (tabsEl) tabsEl.style.setProperty('--tab-index', view === 'lyrics' ? '1' : '0');
@@ -1359,7 +1394,10 @@ function switchView(view: 'list' | 'lyrics'): void {
       syncActive(getState().currentTime);
     });
   }
-  if (view === 'list') updateSongTitles();
+  if (view === 'list') {
+    updateSongTitles();
+    centerCurrentSong(false);
+  }
 
   syncFrameLoop();
 }
@@ -1641,6 +1679,7 @@ function render(state: PlayerSnapshot): void {
   renderList(state);
 
   if (state.songId !== lyricsForSong) {
+    centerCurrentSong();
     renderLyrics(state.song);
     syncActive(state.currentTime);
   }
@@ -1794,6 +1833,17 @@ function bind(): void {
     });
   }
 
+  // 连续滚动和触屏惯性结束后再计时，手指按住时不回滚。
+  listEl?.addEventListener('scroll', scheduleListReturn, { passive: true });
+  const trackListTouch = (event: TouchEvent): void => {
+    touchingList = event.targetTouches.length > 0;
+    scheduleListReturn();
+  };
+  listEl?.addEventListener('touchstart', trackListTouch, { passive: true });
+  listEl?.addEventListener('touchend', trackListTouch, { passive: true });
+  listEl?.addEventListener('touchcancel', trackListTouch, { passive: true });
+  listEl?.addEventListener('focusout', scheduleListReturn);
+
   /* 搜索 */
   q('[data-mu-liked]')?.addEventListener('click', async () => {
     if (!onlyLiked && !await requireLikes()) return;
@@ -1821,6 +1871,7 @@ function bind(): void {
 
     const songBtn = target.closest<HTMLElement>('[data-song]');
     if (songBtn?.dataset.song) {
+      if (songBtn.hasAttribute('aria-current')) centerCurrentSong();
       playSong(songBtn.dataset.song, onlyLiked);
     }
   });
@@ -2018,6 +2069,7 @@ function init(): void {
  * 这里的清理全是 null 安全 / 幂等的，不在音乐页时执行也无害。
  */
 onBeforeSwap(() => {
+  window.clearTimeout(listReturnTimer);
   timingRequest?.abort();
   unsubscribe?.();
   unsubscribe = null;
