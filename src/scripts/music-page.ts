@@ -57,6 +57,7 @@ let tabsEl: HTMLElement | null = null;
 let lyricsBox: HTMLElement | null = null;
 let lyricsViewport: HTMLElement | null = null;
 let lyricsInner: HTMLElement | null = null;
+let jumpBar: HTMLElement | null = null;
 let jumpBtn: HTMLButtonElement | null = null;
 let jumpLabel: HTMLElement | null = null;
 let followBtn: HTMLButtonElement | null = null;
@@ -116,6 +117,7 @@ let lyricLines: LyricLine[] = [];
 let lyricEls: HTMLElement[] = [];
 /** 每一句在 inner 坐标系里的纵向中心，换行 / 换字号后重算 */
 let lyricCenters: number[] = [];
+let lyricHeight = 0;
 let lyricActive = -1;
 let activeEl: HTMLElement | null = null;
 let lyricsForSong: string | null = null;
@@ -132,20 +134,18 @@ const SEEK_JUMP = 1.5;
 /* ---- 手动拖拽 ---- */
 let manual = false;
 let focusIndex = 0;
-let dragPointer: number | null = null;
-let dragArmed = false;
-let dragActive = false;
-let dragStartY = 0;
-let dragStartX = 0;
-let dragOrigin = 0;
-/** 按下的时刻：短促 + 位移小的一律算「点」，不算拖 */
-let dragStartAt = 0;
-
-/** 走这么多像素才算真的在拖歌词（触屏点一下常会带几像素滑动，别当成拖） */
-const DRAG_START = 12;
-/** 位移小于这个、用时又短 —— 一律当「点」 */
-const TAP_SLOP = 24;
-const TAP_MS = 700;
+let drag: {
+  id: number;
+  startX: number;
+  startY: number;
+  lastY: number;
+  lastTime: number;
+  velocity: number;
+  active: boolean;
+  stoppedMomentum: boolean;
+} | null = null;
+let momentumRaf = 0;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 /** 拖完不操作的话，过一会儿自己回到正在唱的那句 */
 let manualTimer = 0;
@@ -475,22 +475,15 @@ function lyricInner({ text, translations = [] }: LyricLine): string {
 /* ---- 几何 ---- */
 
 function measureLyrics(): void {
+  lyricHeight = lyricsViewport?.clientHeight ?? 0;
   lyricCenters = lyricEls.map((el) => el.offsetTop + el.offsetHeight / 2);
 }
 
 /** 让第 index 句停在视口正中间需要的位移 */
 function centreShift(index: number): number {
-  const height = lyricsViewport?.clientHeight ?? 0;
   const centre = lyricCenters[index];
-  if (!height || centre === undefined || !Number.isFinite(centre)) return 0;
-  return Math.round(height / 2 - centre);
-}
-
-/** 当前应该跟着谁：手动拖拽时跟焦点句，否则跟正在唱的那句（没开始就第一句） */
-function followIndex(): number {
-  if (manual) return focusIndex;
-  if (lyricActive >= 0) return lyricActive;
-  return focusIndex >= 0 ? focusIndex : 0;
+  if (!lyricHeight || centre === undefined || !Number.isFinite(centre)) return 0;
+  return lyricHeight / 2 - centre;
 }
 
 function applyShift(): void {
@@ -500,7 +493,6 @@ function applyShift(): void {
     return;
   }
   lyricsInner.style.transform = `translate3d(0, ${shift.toFixed(2)}px, 0)`;
-  updateJumpPill();
 }
 
 /**
@@ -512,8 +504,14 @@ function applyShift(): void {
 type MoveMode = 'auto' | 'glide';
 
 function realign(animate: boolean, mode: MoveMode = 'auto'): void {
+  // 换字号、视口变化时保留手动浏览的偏移，避免预览句被吸回中线。
+  const offset = shift - centreShift(focusIndex);
   measureLyrics();
-  moveBlock(centreShift(followIndex()), animate, mode);
+  if (manual) {
+    setPreviewShift(centreShift(focusIndex) + offset);
+    return;
+  }
+  moveBlock(centreShift(Math.max(0, lyricActive)), animate && !reducedMotion.matches, mode);
 }
 
 /* ---- 丝滑滑行：跨度好几屏的位移不走错峰，整块按缓动曲线滑过去 ----
@@ -735,8 +733,7 @@ function setActive(index: number, mode: MoveMode = 'auto'): void {
   if (!scrubbing) syncLyricBar(true, mode);
 
   // 高亮句字重会变，行高跟着动：重新量一遍再决定滚到哪
-  if (manual) updateJumpPill();
-  else if (!scrubbing && currentView === 'lyrics') realign(true, mode);
+  if (!manual && !scrubbing && currentView === 'lyrics') realign(true, mode);
 }
 
 /**
@@ -993,189 +990,199 @@ function syncLyricBar(animate: boolean, mode: MoveMode = 'auto'): void {
 
 /* ---- 拖拽 / 跳转 ---- */
 
-function clampShift(value: number): number {
-  const height = lyricsViewport?.clientHeight ?? 0;
-  if (!height || !lyricCenters.length) return value;
-  const first = lyricCenters[0] ?? 0;
-  const last = lyricCenters[lyricCenters.length - 1] ?? first;
-  const slack = height * 0.3;
-  const edgeA = height / 2 - first + slack;
-  const edgeB = height / 2 - last - slack;
-  const lo = Math.min(edgeA, edgeB);
-  const hi = Math.max(edgeA, edgeB);
-  return Math.max(lo, Math.min(hi, value));
-}
-
 function nearestLineIndex(): number {
-  const height = lyricsViewport?.clientHeight ?? 0;
-  if (!height || !lyricCenters.length) return lyricActive >= 0 ? lyricActive : 0;
-  const centre = height / 2 - shift;
-  let best = 0;
-  let bestDist = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < lyricCenters.length; i += 1) {
-    const dist = Math.abs((lyricCenters[i] ?? 0) - centre);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = i;
-    }
+  const centre = lyricHeight / 2 - shift;
+  let lo = 0;
+  let hi = lyricCenters.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (centre > (lyricCenters[mid]! + lyricCenters[mid + 1]!) / 2) lo = mid + 1;
+    else hi = mid;
   }
-  return best;
+  return lo;
 }
 
-function setManual(value: boolean): void {
-  if (manual === value) {
-    if (!value) updateJumpPill();
+function updateJumpBar(): void {
+  if (!jumpBar || !jumpLabel || !jumpBtn) return;
+  const time = lyricLines[focusIndex]?.time;
+  if (time == null) {
+    jumpBar.hidden = true;
     return;
   }
-  manual = value;
-  lyricsBox?.classList.toggle('is-manual', value);
-  if (followBtn) followBtn.hidden = !value;
-  if (!value) window.clearTimeout(manualTimer);
-
-  if (!value) {
-    lyricEls[focusIndex]?.classList.remove('is-focus');
-    focusIndex = lyricActive >= 0 ? lyricActive : 0;
-  }
-  updateJumpPill();
+  jumpBar.hidden = false;
+  const label = formatTime(time).padStart(5, '0');
+  jumpLabel.textContent = label;
+  jumpBtn.setAttribute('aria-label', `从 ${label} 开始播放`);
 }
 
-/** 拖完不操作就自己回到正在唱的那句（点过「跳到这句」或「回到当前」就不用等） */
+/** 位移始终以像素为准，最近句只用于高亮和预览，不反过来修正位移。 */
+function setPreviewShift(value: number): void {
+  shift = clamp(value, centreShift(lyricCenters.length - 1), centreShift(0));
+  applyShift();
+  const index = nearestLineIndex();
+  if (focusIndex === index) return;
+  lyricEls[focusIndex]?.classList.remove('is-focus');
+  focusIndex = index;
+  lyricEls[index]?.classList.add('is-focus');
+  updateJumpBar();
+}
+
+function stopMomentum(): void {
+  if (momentumRaf) cancelAnimationFrame(momentumRaf);
+  momentumRaf = 0;
+}
+
+function resetManual(): void {
+  stopMomentum();
+  window.clearTimeout(manualTimer);
+  const pointer = drag?.id;
+  drag = null;
+  if (pointer != null && lyricsViewport?.hasPointerCapture(pointer)) {
+    lyricsViewport.releasePointerCapture(pointer);
+  }
+  manual = false;
+  lyricsBox?.classList.remove('is-manual', 'is-dragging');
+  lyricEls[focusIndex]?.classList.remove('is-focus');
+  focusIndex = 0;
+  if (followBtn) followBtn.hidden = true;
+  if (jumpBar) jumpBar.hidden = true;
+}
+
+function resumeFollowing(): void {
+  resetManual();
+  realign(true, 'glide');
+}
+
 function armManualTimer(): void {
   window.clearTimeout(manualTimer);
   manualTimer = window.setTimeout(() => {
-    if (!manual || !isMounted()) return;
-    setManual(false);
-    realign(true);
+    if (manual && !drag && isMounted()) resumeFollowing();
   }, MANUAL_HOLD);
 }
 
-function enterManual(index: number): void {
-  for (const el of lyricsInner?.querySelectorAll<HTMLElement>('.is-focus, .is-hover') ?? []) {
-    el.classList.remove('is-focus', 'is-hover');
+/** 按松手速度滑行，按经过的时间衰减，避免不同刷新率下滑行距离不同。 */
+function coast(velocity: number): void {
+  if (Math.abs(velocity) < 0.15 || reducedMotion.matches) {
+    armManualTimer();
+    return;
   }
-  manual = true;
-  lyricsBox?.classList.add('is-manual');
-  if (followBtn) followBtn.hidden = false;
-
-  focusIndex = index;
-  lyricEls[index]?.classList.add('is-focus');
-  moveBlock(centreShift(index), true);
-  updateJumpPill();
-  armManualTimer();
+  const duration = Math.min(760, 220 + Math.abs(velocity) * 220);
+  // 三次缓出曲线在起点的斜率为 3，让第一帧速度延续手势。
+  const distance = (velocity * duration) / 3;
+  const start = performance.now();
+  let previous = 0;
+  const step = (now: number): void => {
+    const t = clamp01((now - start) / duration);
+    const travel = distance * (1 - (1 - t) ** 3);
+    const target = shift + (travel - previous);
+    previous = travel;
+    setPreviewShift(target);
+    if (t < 1 && shift === target) {
+      momentumRaf = requestAnimationFrame(step);
+    } else {
+      momentumRaf = 0;
+      armManualTimer();
+    }
+  };
+  momentumRaf = requestAnimationFrame(step);
 }
 
-/** 浮在右侧的「跳到这句」按钮：位置跟着句子走，字号跟着拖拽实时更新 */
-function updateJumpPill(): void {
-  if (!jumpBtn) return;
-
-  const index = manual ? focusIndex : -1;
-  const line = index >= 0 ? lyricLines[index] : undefined;
-  const show = Boolean(line && line.time !== null && index !== lyricActive);
-
-  jumpBtn.hidden = !show;
-  if (!show) return;
-
-  const centre = lyricCenters[index] ?? 0;
-  jumpBtn.style.setProperty('--jump-top', `${Math.round(centre + shift)}px`);
-  if (jumpLabel) jumpLabel.textContent = `跳到 ${formatTime(line!.time ?? 0)}`;
-}
-
-function jumpToLine(index: number): void {
-  const line = lyricLines[index];
-  if (!line || line.time === null) return;
-  setManual(false);
-  seek(line.time);
-  lyricActive = -1;
-  // 「跳到这句」是跳，不是唱到：走滑行
-  moveBlock(centreShift(index), true, 'glide');
-  updateJumpPill();
+function jumpToLine(): void {
+  const time = lyricLines[focusIndex]?.time;
+  if (!manual || time == null) return;
+  resetManual();
+  seek(time);
+  if (!getState().playing) toggle();
+  syncActive(time, 'glide');
+  realign(true, 'glide');
 }
 
 function bindLyricsDrag(): void {
   const viewport = lyricsViewport;
   if (!viewport) return;
 
+  // 只让同步歌词接管单指滑动。否则浏览器可能把滑动后的第一次点按
+  // 当成停止原生惯性，播放键收到 pointerup 却收不到 click。
+  const canDrag = () => lyricEls.length > 0 && !lyricsBox?.classList.contains('is-plain');
+  viewport.addEventListener(
+    'touchstart',
+    (event) => {
+      if (event.cancelable && event.touches.length === 1 && canDrag()) event.preventDefault();
+    },
+    { passive: false },
+  );
+
   viewport.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    // 先记起点，走够 DRAG_START 才算拖。
-    dragArmed = true;
-    dragActive = false;
-    dragPointer = event.pointerId;
-    dragStartY = event.clientY;
-    dragStartX = event.clientX;
-    dragStartAt = performance.now();
-    dragOrigin = shift;
+    if (!event.isPrimary || event.button !== 0 || drag) return;
+    const stoppedMomentum = Boolean(momentumRaf);
+    stopMomentum();
     window.clearTimeout(manualTimer);
+    drag = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastY: event.clientY,
+      lastTime: event.timeStamp,
+      velocity: 0,
+      active: false,
+      stoppedMomentum,
+    };
+    viewport.setPointerCapture(event.pointerId);
   });
 
   viewport.addEventListener('pointermove', (event) => {
-    if (!dragArmed || event.pointerId !== dragPointer) return;
-
-    const dy = event.clientY - dragStartY;
-    if (!dragActive) {
-      if (Math.abs(dy) < DRAG_START) return;
-      // 明显是横着划的，不当拖拽
-      if (Math.abs(event.clientX - dragStartX) > Math.abs(dy) * 1.6) return;
-      dragActive = true;
-      viewport.setPointerCapture(event.pointerId);
+    if (!drag || event.pointerId !== drag.id) return;
+    if (!drag.active) {
+      if (!canDrag()) return;
+      const dy = Math.abs(event.clientY - drag.startY);
+      if (dy < (event.pointerType === 'mouse' ? 3 : 6)) return;
+      if (Math.abs(event.clientX - drag.startX) > dy * 1.6) return;
+      drag.active = true;
       lyricsBox?.classList.add('is-dragging');
-      // 手动了：正在跑的滑行 / 错峰全作废，位置由手指说了算
-      stopGlides();
-      resetLineOffset();
+      if (!manual) {
+        stopGlide(lyricGlide);
+        // 换句动画中途接手，从眼前这句的实际位置开始拖。
+        const line = lyricEls[nearestLineIndex()];
+        if (line?.style.transform) {
+          const transform = getComputedStyle(line).transform;
+          if (transform !== 'none') shift += new DOMMatrixReadOnly(transform).m42;
+          resetLineOffset();
+        }
+        manual = true;
+        focusIndex = -1;
+        lyricsBox?.classList.add('is-manual');
+        if (followBtn) followBtn.hidden = false;
+      }
     }
 
-    shift = clampShift(dragOrigin + dy);
-    applyShift();
-
-    // 拖到哪句就点亮哪句，松手才「着陆」
-    const index = nearestLineIndex();
-    if (index !== focusIndex) {
-      lyricEls[focusIndex]?.classList.remove('is-hover');
-      focusIndex = index;
-      lyricEls[index]?.classList.add('is-hover');
-    }
-    updateJumpPill();
+    const dt = event.timeStamp - drag.lastTime;
+    const before = shift;
+    setPreviewShift(shift + (event.clientY - drag.lastY));
+    const speed = clamp((shift - before) / Math.max(8, dt), -3, 3);
+    drag.velocity = dt > 80 ? speed : drag.velocity * 0.55 + speed * 0.45;
+    drag.lastY = event.clientY;
+    drag.lastTime = event.timeStamp;
   });
 
   const finish = (event: PointerEvent): void => {
-    if (event.pointerId !== dragPointer) return;
-
-    // 允许轻触带一点位移，排除横划以及浏览器取消的手势。
-    const travel = Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY);
-    const quick = performance.now() - dragStartAt < TAP_MS;
-    const isTap = event.type === 'pointerup' && travel < TAP_SLOP && (!dragActive || quick);
-
-    const wasDrag = dragActive;
-    dragArmed = false;
-    dragActive = false;
-    dragPointer = null;
-
-    if (viewport.hasPointerCapture(event.pointerId)) {
-      viewport.releasePointerCapture(event.pointerId);
-    }
+    if (!drag || event.pointerId !== drag.id) return;
+    const gesture = drag;
+    drag = null;
     lyricsBox?.classList.remove('is-dragging');
-
-    if (isTap) {
-      // 被当成拖拽抖了两下：位置悄悄归位，别留在半路上
-      if (wasDrag) {
-        for (const el of lyricsInner?.querySelectorAll<HTMLElement>('.is-hover') ?? []) {
-          el.classList.remove('is-hover');
-        }
-        realign(true);
-      }
-      if (fsStage === 2) leaveLyricsFullscreen();
+    const released = event.type === 'pointerup';
+    if (gesture.active) {
+      const flick = released && event.timeStamp - gesture.lastTime < 70;
+      coast(flick ? gesture.velocity : 0);
       return;
     }
-
-    if (!wasDrag) return;
-    for (const el of lyricsInner?.querySelectorAll<HTMLElement>('.is-hover') ?? []) {
-      el.classList.remove('is-hover');
-    }
-    enterManual(nearestLineIndex());
+    if (manual) armManualTimer();
+    const travel = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
+    if (released && !gesture.stoppedMomentum && travel < 6 && fsStage === 2) leaveLyricsFullscreen();
   };
 
   viewport.addEventListener('pointerup', finish);
   viewport.addEventListener('pointercancel', finish);
+  viewport.addEventListener('lostpointercapture', finish);
 }
 
 /* ---- 渲染 / 排版 ---- */
@@ -1192,7 +1199,8 @@ async function loadWordTimings(url: string, lines: LyricLine[]): Promise<void> {
     lines.forEach((line, index) => {
       if (line.words) lyricEls[index]!.dataset.time = String(line.time);
     });
-    if (!dragActive && !scrubbing) syncActive(getState().currentTime);
+    if (manual) updateJumpBar();
+    if (!drag?.active && !scrubbing) syncActive(getState().currentTime);
   } catch {
     // 切歌、离线或文件缺失时继续使用原 LRC。
   } finally {
@@ -1205,6 +1213,7 @@ function renderLyrics(song: PlayerSong | null): void {
 
   timingRequest?.abort();
   stopGlides();
+  resetManual();
   // 换歌了：上一首的时间留在 lastTick 里，会被当成「跳转」，先清掉
   lastTick = -1;
   lyricsForSong = song?.id ?? null;
@@ -1214,8 +1223,6 @@ function renderLyrics(song: PlayerSong | null): void {
   lyricActive = -1;
   activeEl = null;
   wordHighlight = null;
-  setManual(false);
-  focusIndex = 0;
 
   const raw = song ? lyricsBySong.get(song.id) ?? song.lyrics ?? '' : '';
   const parsed = parseLyrics(raw);
@@ -1229,7 +1236,6 @@ function renderLyrics(song: PlayerSong | null): void {
     lyricsBox?.classList.remove('is-plain');
     shift = 0;
     applyShift();
-    if (jumpBtn) jumpBtn.hidden = true;
     renderLyricBar();
     return;
   }
@@ -1256,7 +1262,6 @@ function renderLyrics(song: PlayerSong | null): void {
   shift = centreShift(0);
   applyShift();
   resetLineOffset();
-  updateJumpPill();
   renderLyricBar();
 }
 
@@ -1300,7 +1305,7 @@ function frame(): void {
   const jumped = lastTick >= 0 && Math.abs(state.currentTime - lastTick) > SEEK_JUMP;
   lastTick = state.currentTime;
 
-  if (dragActive) return;
+  if (drag?.active) return;
   if (!scrubbing) syncActive(state.currentTime, jumped ? 'glide' : 'auto');
 }
 
@@ -1333,6 +1338,7 @@ function readLyricSize(): void {
 /* ---------------- 视图切换 ---------------- */
 
 function switchView(view: 'list' | 'lyrics'): void {
+  if (view !== currentView) resetManual();
   currentView = view;
   if (tabsEl) tabsEl.style.setProperty('--tab-index', view === 'lyrics' ? '1' : '0');
 
@@ -1470,6 +1476,7 @@ function setFsStage(next: FsStage): void {
   if (!root) return;
   const desktop = next > 0 && desktopPlayer.matches;
   if (desktop) next = 1;
+  if (next !== fsStage) resetManual();
   fsStage = next;
   root.dataset.muFsm = String(next);
   const on = next > 0;
@@ -1654,6 +1661,7 @@ function bind(): void {
   lyricsBox = q<HTMLElement>('[data-mu-lyrics]');
   lyricsViewport = q<HTMLElement>('[data-mu-lyrics-viewport]');
   lyricsInner = q<HTMLElement>('[data-mu-lyrics-inner]');
+  jumpBar = q<HTMLElement>('[data-mu-jump-bar]');
   jumpBtn = q<HTMLButtonElement>('[data-mu-jump]');
   jumpLabel = q<HTMLElement>('[data-mu-jump-label]');
   followBtn = q<HTMLButtonElement>('[data-mu-follow]');
@@ -1771,11 +1779,12 @@ function bind(): void {
   /* 歌词拖拽 / 跳到这句 / 回到当前 / 字号 */
   bindLyricsDrag();
 
-  jumpBtn?.addEventListener('click', () => jumpToLine(focusIndex));
-  followBtn?.addEventListener('click', () => {
-    setManual(false);
-    realign(true);
+  jumpBtn?.addEventListener('pointerdown', () => {
+    stopMomentum();
+    armManualTimer();
   });
+  jumpBtn?.addEventListener('click', jumpToLine);
+  followBtn?.addEventListener('click', resumeFollowing);
 
   for (const btn of root.querySelectorAll<HTMLElement>('[data-mu-size]')) {
     btn.addEventListener('click', () => {
@@ -1855,11 +1864,11 @@ function bind(): void {
   if (lyricsInner && 'ResizeObserver' in window) {
     let measurePending = false;
     const observer = new ResizeObserver(() => {
-      if (measurePending || dragActive || currentView !== 'lyrics') return;
+      if (measurePending || currentView !== 'lyrics') return;
       measurePending = true;
       requestAnimationFrame(() => {
         measurePending = false;
-        if (isMounted() && currentView === 'lyrics' && !dragActive) realign(false);
+        if (isMounted() && currentView === 'lyrics') realign(false);
       });
     });
     observer.observe(lyricsInner);
@@ -1925,9 +1934,7 @@ function bind(): void {
       if (!manual || !isMounted()) return;
       const target = event.target as Node | null;
       if (target && lyricsBox?.contains(target)) return;
-      if (target && (target as HTMLElement).closest?.('[data-mu-jump], [data-mu-follow]')) return;
-      setManual(false);
-      realign(true);
+      resumeFollowing();
     });
   }
 
@@ -1958,13 +1965,9 @@ function init(): void {
   el.dataset.muFsm = '0';
   syncFullscreenButtons();
   stopGlides();
-  /* 拖拽 / 拖进度条的状态也不能跨页残留：要是拖到一半换页了，
-     scrubbing / dragActive 会一直停在 true，回来之后歌词就再也不跟着走了 */
+  // 手势与进度条状态不能跨页残留。
   scrubbing = false;
-  dragArmed = false;
-  dragActive = false;
-  dragPointer = null;
-  manual = false;
+  resetManual();
   lastTick = -1;
   document.documentElement.classList.remove('mu-fs-lock');
   document.body.classList.remove('mu-fs-open');
@@ -2020,6 +2023,7 @@ onBeforeSwap(() => {
   unsubscribe = null;
   stopFrameLoop();
   stopGlides();
+  resetManual();
   clearHistoryTipTimer();
   historyTipHovered = false;
   historyTipKey = '';

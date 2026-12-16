@@ -1747,28 +1747,23 @@
   color: oklch(var(--bc) / 25%);
 }
 
-/* 拖拽过程中鼠标悬在哪句就点亮哪句（松手才着陆） */
-.mu-lyric.is-hover {
-  color: oklch(var(--bc) / 72%);
+/* 手动浏览时只改变颜色，切换焦点不影响换行和行高。 */
+.mu-lyrics.is-manual .mu-lyric {
+  transition: color 0.12s ease;
 }
 
-/* 松手后停住的那句（还没跳过去） */
-.mu-lyric.is-focus {
-  color: oklch(var(--bc) / 88%);
-  /* 右边那句让「跳到这句」压住的长句尾巴淡出一点 —— 用 mask 而不是 padding：
-     mask 不影响布局，进出手动模式不会触发重排，回归动画才不会被重排打断 */
-  mask-image: linear-gradient(
-    to right,
-    #000 0,
-    #000 calc(100% - 5.6rem),
-    rgb(0 0 0 / 12%) 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000 0,
-    #000 calc(100% - 5.6rem),
-    rgb(0 0 0 / 12%) 100%
-  );
+.mu-lyrics.is-manual .mu-lyric.is-focus {
+  color: oklch(var(--bc));
+}
+
+.mu-lyrics.is-manual .mu-lyric.is-active:not(.is-focus) {
+  color: oklch(var(--bc) / 54%);
+  text-shadow: none;
+}
+
+.mu-lyrics.is-manual .mu-word {
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 
 .mu-lyric.is-active {
@@ -1825,60 +1820,77 @@
   line-height: 1.7;
 }
 
-/* ---- 拖到某句之后浮在右侧的「跳到这句」 ---- */
-
+/* 时间、横线和播放键始终对齐歌词视口的中线。 */
 .mu-jump {
   position: absolute;
-  right: 0.1rem;
-  top: var(--jump-top, 0px);
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  padding: 0.32rem 0.66rem 0.32rem 0.5rem;
-  border: 0;
-  border-radius: 999px;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: oklch(var(--pc));
-  background: linear-gradient(140deg, oklch(var(--p)), oklch(var(--p) / 82%));
-  box-shadow:
-    0 12px 24px -12px rgb(0 0 0 / 72%),
-    0 0 0 1px rgb(255 255 255 / 18%);
-  cursor: pointer;
+  inset: 50% 0 auto 0.25rem;
   transform: translateY(-50%);
-  animation: mu-jump-in 0.32s var(--mp-ease) both;
-  transition:
-    box-shadow var(--dur-fast) ease,
-    transform var(--dur-fast) var(--mp-ease);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  color: oklch(var(--bc));
+  font-size: 0.9375rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  animation: mu-jump-in 0.16s ease-out;
 }
 
 .mu-jump[hidden] {
   display: none;
 }
 
-.mu-jump:hover {
-  box-shadow:
-    0 16px 28px -12px rgb(0 0 0 / 78%),
-    0 0 0 4px oklch(var(--p) / 16%);
-  transform: translateY(-50%) scale(1.04);
+.mu-jump [data-mu-jump-label] {
+  margin-left: -0.25rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.4rem;
+  background: rgb(0 0 0 / 30%);
+  backdrop-filter: blur(6px);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 65%);
 }
 
-.mu-jump:active {
-  transform: translateY(-50%) scale(0.96);
+.mu-jump::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.32;
+}
+
+.mu-jump__play {
+  order: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 12%);
+  backdrop-filter: blur(6px);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 20%);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: background 0.18s ease, transform 0.18s var(--mp-ease);
+}
+
+.mu-jump__play:hover {
+  background: rgb(255 255 255 / 22%);
+  transform: scale(1.04);
+}
+
+.mu-jump__play:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
+.mu-jump__play:active {
+  transform: scale(0.94);
 }
 
 @keyframes mu-jump-in {
-  from {
-    opacity: 0;
-    transform: translateY(-50%) scale(0.86);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(-50%) scale(1);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ---- 右上角：字号 / 回到当前 ---- */
@@ -2318,7 +2330,7 @@ html.mu-fs-lock body {
   margin-top: 0;
 }
 
-.mu-full-lyrics .mu-lyric:not(.is-active, .is-focus, .is-hover) {
+.mu-full-lyrics .mu-lyric:not(.is-active, .is-focus) {
   color: oklch(var(--bc) / 61%);
 }
 
@@ -2946,6 +2958,7 @@ html.mu-fs-lock body {
   .mu-glass__veil,
   .mu-stage,
   .mu-side,
+  .mu-jump,
   .mu-history-tip {
     animation: none !important;
   }
@@ -2954,7 +2967,7 @@ html.mu-fs-lock body {
   .mp-panel__cover,
   .tt__arm,
   .mu-tabs__pill,
-  .mu-jump,
+  .mu-jump__play,
   .mu-history-tip,
   .mu-lyric,
   [data-music-page] :is(.mu-player-page, .mu-full-lyrics, .mu-fs-ctl, .mu-fs-ctl__body, .mu-queue),

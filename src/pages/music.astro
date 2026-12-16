@@ -327,17 +327,13 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
                   <div class="mu-lyrics__inner" data-mu-lyrics-inner />
                 </div>
 
-                {/* 拖到某句之后浮在右侧的小按钮：点它才真正跳过去 */}
-                <button
-                  type="button"
-                  class="mu-jump"
-                  data-mu-jump
-                  hidden
-                  title="跳到这一句"
-                >
-                  <Icon name="material-symbols:play-arrow-rounded" class="h-4 w-4" />
-                  <span data-mu-jump-label>跳到这句</span>
-                </button>
+                {/* 时间和横线不拦截拖动，只有右侧播放键触发跳转。 */}
+                <div class="mu-jump" data-mu-jump-bar hidden>
+                  <span data-mu-jump-label></span>
+                  <button type="button" class="mu-jump__play" data-mu-jump title="从这句开始播放">
+                    <Icon name="material-symbols:play-arrow-rounded" class="h-6 w-6" />
+                  </button>
+                </div>
 
                 <div class="mu-lyrics__tools">
                   <button type="button" class="mu-tool" data-mu-follow hidden title="回到正在唱的那句">
