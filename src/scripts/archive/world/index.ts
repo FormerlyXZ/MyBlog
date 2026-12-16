@@ -391,6 +391,7 @@ export interface World {
 }
 
 export interface WorldOptions {
+  signal?: AbortSignal;
   base?: string;
   units?: string[];
   boats?: boolean;
@@ -404,16 +405,29 @@ export interface WorldOptions {
 
 export async function createWorld(scene: THREE.Scene, opts: WorldOptions = {}): Promise<World> {
   const base = opts.base ?? BASE;
-  const units = opts.units ?? UNITS;
   const draco = new DRACOLoader().setDecoderPath(base + 'draco/');
   const loader = new GLTFLoader().setDRACOLoader(draco);
+  try {
+    const world = await loadWorld(scene, opts, base, loader);
+    // 等正在解码的任务结束再释放 Worker，避免中途终止使加载 Promise 一直挂起。
+    opts.signal?.throwIfAborted();
+    opts.signal?.addEventListener('abort', () => draco.dispose(), { once: true });
+    return world;
+  } catch (err) {
+    draco.dispose();
+    throw err;
+  }
+}
 
+async function loadWorld(scene: THREE.Scene, opts: WorldOptions, base: string, loader: GLTFLoader): Promise<World> {
+  const units = opts.units ?? UNITS;
   const load = (url: string) => new Promise<THREE.Group>((res, rej) => loader.load(url, (g) => res(g.scene), undefined, rej));
 
   // manifest 不缓存；各单元按 manifest.build 加查询串，换模型后不会被浏览器旧缓存顶掉
-  const manifest = await fetch(base + 'scene/manifest.json', { cache: 'no-cache' }).then((r) => r.json());
+  const manifest = await fetch(base + 'scene/manifest.json', { cache: 'no-cache', signal: opts.signal }).then((r) => r.json());
   const bust = manifest.build ? `?b=${manifest.build}` : '';
   const gltfs = await Promise.all(units.map((k) => load(base + `scene/${k}_lod0.glb` + bust)));
+  opts.signal?.throwIfAborted();
   const unitRoots = new Map<string, THREE.Group>();
 
   gltfs.forEach((g, i) => {
@@ -433,6 +447,7 @@ export async function createWorld(scene: THREE.Scene, opts: WorldOptions = {}): 
 
   if (opts.boats !== false) {
     for (const b of BOATS) {
+      opts.signal?.throwIfAborted();
       const g = await load(base + b.file + bust);
       const root = g.children[0];
       if (b.flip && root) root.rotation.y = Math.PI;
@@ -441,6 +456,7 @@ export async function createWorld(scene: THREE.Scene, opts: WorldOptions = {}): 
     }
   }
 
+  opts.signal?.throwIfAborted();
   const doors = opts.doors === false
     ? ({ roots: [], isOpen: false, setOpen() {}, setProgress() {}, update() {} } satisfies DoorPair)
     : await loadDoors(loader, base);
@@ -456,6 +472,7 @@ export async function createWorld(scene: THREE.Scene, opts: WorldOptions = {}): 
     withEnd: false,
   });
   if (opts.corridor !== false) {
+    opts.signal?.throwIfAborted();
     await corridor.setBays(typeof opts.corridor === 'number' ? opts.corridor : 6);
     corridor.group.visible = opts.corridorVisible ?? true;
     scene.add(corridor.group);

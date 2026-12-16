@@ -49,4 +49,5 @@ export function bindCityClock(onTime: (minute: number) => void) {
   });
   display.addEventListener('click', () => update(localMinute()));
   update(minute);
+  return () => cancelAnimationFrame(pending);
 }
