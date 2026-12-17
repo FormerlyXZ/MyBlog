@@ -2038,6 +2038,7 @@
 }
 
 .mu-cover,
+.mu-spectrum,
 .mu-full-lyrics {
   display: none;
 }
@@ -2514,6 +2515,7 @@ html.mu-fs-lock body {
 
 @media (min-width: 1024px) {
   [data-music-page]:not([data-mu-fsm='0']) .mu-pages {
+    --mu-art-size: min(100%, calc(100dvh - 11rem), 34rem);
     display: grid;
     grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
     grid-template-rows: minmax(0, 1fr);
@@ -2529,13 +2531,45 @@ html.mu-fs-lock body {
   }
 
   [data-music-page]:not([data-mu-fsm='0']) .mu-cover {
-    width: min(100%, calc(100dvh - 11rem), 34rem);
+    width: var(--mu-art-size);
     aspect-ratio: 1;
     align-self: center;
     justify-self: center;
     border-radius: 1rem;
     mask-image: none;
     box-shadow: 0 1rem 3.5rem rgb(0 0 0 / 24%);
+  }
+
+  @media (orientation: landscape) and (prefers-reduced-motion: no-preference) {
+    /* 与封面共用左列，底边贴控制栏。两侧各延伸 4%，不占用网格行。 */
+    [data-music-page][data-mu-fsm='1'] .mu-spectrum {
+      display: block;
+      position: absolute;
+      grid-column: 1 / 2;
+      justify-self: center;
+      bottom: 0;
+      width: var(--mu-art-size);
+      height: auto;
+      aspect-ratio: 100 / 6;
+      max-height: 2rem;
+      transform: scaleX(1.08);
+      pointer-events: none;
+      overflow: hidden;
+      color: oklch(89% 0.088 var(--mu-hue, 265));
+      mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
+      transition: color 700ms ease;
+    }
+
+    .mu-spectrum path {
+      filter: drop-shadow(0 0 4px oklch(85% 0.11 var(--mu-hue, 265) / 48%));
+    }
+
+    /* 矮窗口下封面接近控制栏，给最高的柱子也留出空隙。 */
+    @media (max-height: 46.5rem) {
+      [data-music-page][data-mu-fsm='1'] .mu-spectrum {
+        max-height: 1.125rem;
+      }
+    }
   }
 
   [data-music-page]:not([data-mu-fsm='0']) :is(.mu-lyricbar, .mu-full-lyrics__head) {

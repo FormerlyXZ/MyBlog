@@ -12,6 +12,7 @@
 
 import { onBeforeSwap, onPageLoad } from './pageload';
 import { applyCoverPalette } from './cover-palette';
+import { createSpectrum } from './music-spectrum';
 import { bindScrubber, clamp01 } from './scrub';
 import { getSession } from '../utils/site';
 import { bindHeart, requireLikes } from './music-likes';
@@ -28,6 +29,7 @@ import {
   next,
   playSong,
   prev,
+  resumeAudioGraph,
   seek,
   setPlaylist,
   setVolume,
@@ -128,7 +130,7 @@ let lyricsForSong: string | null = null;
 /* ---- 滚动：只记「整块该挪到哪」，句子各自的错峰归位在 moveBlock 里做 ---- */
 let shift = 0;
 let frameRaf = 0;
-let lastFrame = 0;
+let spectrum: ReturnType<typeof createSpectrum> | null = null;
 /** 上一帧看到的播放时间：用来认出「不是唱过去的，是跳过去的」 */
 let lastTick = -1;
 /** 相邻两帧播放时间差超过这么多秒 = 跳转（拖进度条 / 快进 / 切后台回来），不是正常播放 */
@@ -1314,7 +1316,6 @@ function syncFrameLoop(): void {
 
 function startFrameLoop(): void {
   if (frameRaf) return;
-  lastFrame = 0;
   frameRaf = requestAnimationFrame(frame);
 }
 
@@ -1324,7 +1325,7 @@ function stopFrameLoop(): void {
   frameRaf = 0;
 }
 
-function frame(): void {
+function frame(now: number): void {
   frameRaf = requestAnimationFrame(frame);
   if (!isMounted() || !lyricsLive()) {
     stopFrameLoop();
@@ -1332,6 +1333,7 @@ function frame(): void {
   }
 
   const state = getState();
+  if (spectrum && !reducedMotion.matches && !document.hidden) spectrum.update(now, state);
 
   /* 每一帧都记一遍播放时间：两帧之间时间突然跳了一大截，说明这不是唱过去的，
      而是跳过去的（拖进度条、按左右键快进、切后台回来）—— 这种位移走滑行。 */
@@ -1517,6 +1519,13 @@ function setFsStage(next: FsStage): void {
   if (next !== fsStage) resetManual();
   fsStage = next;
   root.dataset.muFsm = String(next);
+  if (desktop && !portrait.matches) {
+    const path = q<SVGPathElement>('[data-mu-spectrum]');
+    if (path && !spectrum) spectrum = createSpectrum(path);
+  } else {
+    spectrum?.clear();
+    spectrum = null;
+  }
   const on = next > 0;
   const showingLyrics = desktop || next >= 2;
   syncFullscreenButtons();
@@ -1586,6 +1595,8 @@ async function enterFullscreen(mode: 'web' | 'native'): Promise<void> {
   }
 
   const slot = root.parentElement;
+  // 自动续播或直接按下一首时可能还没有音频图，借进入全屏的点击启用分析器。
+  if (desktopPlayer.matches && !portrait.matches && !reducedMotion.matches) resumeAudioGraph();
   if (slot) slot.style.minHeight = `${slot.getBoundingClientRect().height}px`;
   fsScroll = { x: window.scrollX, y: window.scrollY };
   fsPrevView = currentView;
@@ -2073,6 +2084,7 @@ onBeforeSwap(() => {
   timingRequest?.abort();
   unsubscribe?.();
   unsubscribe = null;
+  spectrum = null;
   stopFrameLoop();
   stopGlides();
   resetManual();
