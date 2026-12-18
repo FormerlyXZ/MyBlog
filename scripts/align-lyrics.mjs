@@ -72,7 +72,7 @@ async function align(song, lines) {
     }
 
     const result = spawnSync(python, ['-B', '-X', 'utf8', join(root, 'scripts/lyrics/align.py'), audio, model], {
-      encoding: 'utf8', input: JSON.stringify({ lines, language: values.language }), maxBuffer: 8 * 1024 * 1024,
+      encoding: 'utf8', input: JSON.stringify({ lines, artist: song.artist, language: values.language }), maxBuffer: 8 * 1024 * 1024,
     });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(result.stderr.trim() || '对齐失败');

@@ -260,6 +260,15 @@ function editorStatus(state: Editor, text: string, isError = false): void {
   node.classList.toggle('is-error', isError);
 }
 
+// 音频标签本身可能已丢字。标出原文位置供核对，不自动猜字或阻止上传。
+function updateLyricWarning(state: Editor): void {
+  const warning = state.dialog.querySelector<HTMLButtonElement>('[data-ma-lyric-warning]')!;
+  const text = field(state, 'lyrics').value;
+  const index = text.indexOf('\uFFFD');
+  warning.hidden = index < 0;
+  warning.textContent = index < 0 ? '' : '歌词第 ' + text.slice(0, index).split('\n').length + ' 行有乱码，点击定位';
+}
+
 function setEditorBusy(state: Editor, value: boolean): void {
   state.busy = value;
   state.dialog.querySelector<HTMLElement>('.ma-editor__body')!.inert = value;
@@ -316,6 +325,7 @@ function openEditor(playlist: DraftPlaylist, song?: DraftSong): void {
     dialog.querySelector('.ma-editor__footer')?.prepend(remove);
   }
   for (const name of ['title', 'artist', 'album', 'lyrics'] as const) field(state, name).value = state.song[name];
+  updateLyricWarning(state);
   field(state, 'duration').value = state.song.duration ? String(Math.round(state.song.duration)) : '';
   dialog.querySelector<HTMLInputElement>('[data-ma-download]')!.checked = state.song.downloadable;
   editorStatus(state, '');
@@ -343,6 +353,7 @@ function applyTags(state: Editor, tags: EmbeddedMusic, overwrite: boolean): void
     const target = field(state, key);
     if (tags[key] && (overwrite || !target.value.trim())) target.value = tags[key];
   }
+  updateLyricWarning(state);
   if (tags.duration && Number.isFinite(tags.duration)) field(state, 'duration').value = String(Math.round(tags.duration));
   if (tags.cover && (overwrite || (!state.song.cover && !state.song.coverFile))) {
     state.song.cover = '';
@@ -707,6 +718,16 @@ function bindRoot(section: HTMLElement): void {
 }
 
 function bindEditor(dialog: HTMLDialogElement): void {
+  const lyricsField = dialog.querySelector<HTMLTextAreaElement>('textarea[name="lyrics"]')!;
+  lyricsField.addEventListener('input', () => {
+    if (editor) updateLyricWarning(editor);
+  });
+  dialog.querySelector('[data-ma-lyric-warning]')?.addEventListener('click', () => {
+    const match = /\uFFFD+/.exec(lyricsField.value);
+    if (!match) return;
+    lyricsField.focus();
+    lyricsField.setSelectionRange(match.index, match.index + match[0].length);
+  });
   const audio = dialog.querySelector<HTMLAudioElement>('[data-ma-preview-audio]');
   audio?.addEventListener('loadedmetadata', () => {
     if (!editor || editor.dialog !== dialog || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
@@ -766,7 +787,10 @@ function bindEditor(dialog: HTMLDialogElement): void {
     if (input.dataset.maEditorFile === 'lrc') {
       try {
         const lyrics = await file.text();
-        if (editor === state) field(state, 'lyrics').value = lyrics;
+        if (editor === state) {
+          lyricsField.value = lyrics;
+          updateLyricWarning(state);
+        }
       } catch {
         if (editor === state) editorStatus(state, '歌词文件读取失败。', true);
       }

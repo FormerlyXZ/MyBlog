@@ -20,7 +20,9 @@ from pypinyin import lazy_pinyin
 VOCAB = {c: i for i, c in enumerate("-aienoutsrmkldghybpwcvjzf'qx")}
 KOREAN = Transliter(academic)
 JAPANESE = pykakasi.kakasi()
-ROLE = re.compile(r"^(?:银临|Aki|女|男|合|Miko|Yumi|若|文|合唱|男声|女声)[:：]\s*")
+ROLE = re.compile(r"^([^:：\n]+?)\s*[:：]\s*")
+ROLE_NAMES = {"银临", "aki", "女", "男", "合", "miko", "yumi", "若", "文", "合唱", "男声", "女声"}
+ARTIST_SEPARATOR = re.compile(r"\s*[、,，;；/&＆+＋]\s*")
 CHUNKS = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*|[一-鿿ぁ-ヿ]+|.")
 NUMBERS = {"20": "twenty", "30": "thirty", "60": "sixty", "61": "sixtyone"}
 
@@ -55,18 +57,35 @@ def readings(text, language):
             yield chunk, ""
 
 
-def prepare(lines, language):
+def singer_prefix(text, artists):
+    """Keep a singer label in the displayed text without asking CTC to sing it."""
+    role = ROLE.match(text)
+    if not role:
+        return None if re.search("[:：]", text) else ""
+    for name in ARTIST_SEPARATOR.split(role[1].casefold()):
+        if not name or name in {"词", "曲", "编", "作词", "作曲", "编曲", "和声", "混音"}:
+            return None
+        # 合唱的角色可能用姓或名字的末字。只在演唱者中找，避免把乐器和制作人员当成歌词。
+        if name in ROLE_NAMES or name in artists:
+            continue
+        if re.fullmatch("[一-鿿]{1,3}", name) and any(name in artist for artist in artists):
+            continue
+        return None
+    return role[0]
+
+
+def prepare(lines, language, artist=""):
     if language == "auto":
         language = "ja" if any(re.search("[ぁ-んァ-ン]", line["text"]) for line in lines) else "zh"
+    artists = ARTIST_SEPARATOR.split(artist.strip().casefold())
     rows = []
     for line in lines:
         text = line["text"]
         if line["time"] is None or not text or " - " in text or "未经授权" in text:
             continue
-        role = ROLE.match(text)
-        if not role and re.search("[:：]", text):
-            continue  # Credits, production notes and standalone singer labels.
-        prefix = role[0] if role else ""
+        prefix = singer_prefix(text, artists)
+        if prefix is None or len(prefix) == len(text):
+            continue
         units = []
         for token, raw in readings(text[len(prefix):], language):
             sound = re.sub("[^a-z']", "", unicodedata.normalize("NFKD", raw.lower()))
@@ -185,7 +204,7 @@ def combine(rows, first, second):
 
 def main(audio, model):
     request = json.load(sys.stdin)
-    rows = prepare(request["lines"], request["language"])
+    rows = prepare(request["lines"], request["language"], request.get("artist") or "")
     buf = subprocess.check_output([
         imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
         "-i", audio, "-ac", "1", "-ar", "16000", "-f", "f32le", "-",

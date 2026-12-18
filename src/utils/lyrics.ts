@@ -29,7 +29,9 @@ export function parseLyrics(raw: string): { lines: LyricLine[]; synced: boolean 
     }
 
     const prefix = /^(?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\][ \t]*)+/.exec(line)?.[0];
-    const parts = line.slice(prefix?.length ?? 0).split(BILINGUAL_GAP).map((part) => part.trim()).filter(Boolean);
+    // 歌手标记后也可能有多个空格，真正的译文分隔符在唱词之后。
+    const body = line.slice(prefix?.length ?? 0).replace(/^([^:：\s]+[:：])\s{2,}/, '$1 ');
+    const parts = body.split(BILINGUAL_GAP).map((part) => part.trim()).filter(Boolean);
     const [content = '', ...translations] = parts;
     if (!prefix) {
       lines.push({ time: null, text: content, translations });
