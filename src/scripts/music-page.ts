@@ -1235,7 +1235,7 @@ async function loadWordTimings(url: string, lines: LyricLine[]): Promise<void> {
       if (line.words) lyricEls[index]!.dataset.time = String(line.time);
     });
     if (manual) updateJumpBar();
-    if (!drag?.active && !scrubbing) syncActive(getState().currentTime);
+    if (canSyncPlaybackLyrics()) syncActive(getState().currentTime);
   } catch {
     // 切歌、离线或文件缺失时继续使用原 LRC。
   } finally {
@@ -1325,6 +1325,11 @@ function stopFrameLoop(): void {
   frameRaf = 0;
 }
 
+function canSyncPlaybackLyrics(): boolean {
+  // 全屏拖词只接管滚动位置，唱词和扫光仍跟随音频。拖进度条时由预览时间驱动。
+  return !scrubbing && (fsStage > 0 || !drag?.active);
+}
+
 function frame(now: number): void {
   frameRaf = requestAnimationFrame(frame);
   if (!isMounted() || !lyricsLive()) {
@@ -1340,8 +1345,7 @@ function frame(now: number): void {
   const jumped = lastTick >= 0 && Math.abs(state.currentTime - lastTick) > SEEK_JUMP;
   lastTick = state.currentTime;
 
-  if (drag?.active) return;
-  if (!scrubbing) syncActive(state.currentTime, jumped ? 'glide' : 'auto');
+  if (canSyncPlaybackLyrics()) syncActive(state.currentTime, jumped ? 'glide' : 'auto');
 }
 
 /* ---------------- 字号 ---------------- */

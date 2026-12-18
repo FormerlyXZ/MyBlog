@@ -1756,12 +1756,13 @@
   color: oklch(var(--bc));
 }
 
-.mu-lyrics.is-manual .mu-lyric.is-active:not(.is-focus) {
+/* 仅侧栏手动浏览时弱化演唱句。全屏保留原有扫光，与选句高亮独立。 */
+.mu-side .mu-lyrics.is-manual .mu-lyric.is-active:not(.is-focus) {
   color: oklch(var(--bc) / 54%);
   text-shadow: none;
 }
 
-.mu-lyrics.is-manual .mu-word {
+.mu-side .mu-lyrics.is-manual .mu-word {
   mask-image: none;
   -webkit-mask-image: none;
 }
