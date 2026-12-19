@@ -187,6 +187,9 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
             </div>
 
             <div class="mu-fs-ctl" id="mu-playback-controls" data-mu-fs-ctl>
+              <div class="mu-glow" aria-hidden="true">
+                <canvas data-mu-glow width="144" height="72"></canvas>
+              </div>
               <div class="mu-fs-ctl__body" data-mu-fs-controls>
                 <div class="mu-progress" data-mu-progress>
                   <span class="mu-progress__time" data-mu-current>0:00</span>

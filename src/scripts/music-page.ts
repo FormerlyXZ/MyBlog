@@ -13,6 +13,7 @@
 import { onBeforeSwap, onPageLoad } from './pageload';
 import { applyCoverPalette } from './cover-palette';
 import { createSpectrum } from './music-spectrum';
+import { createMusicGlow } from './music-glow';
 import { bindScrubber, clamp01 } from './scrub';
 import { getSession } from '../utils/site';
 import { bindHeart, requireLikes } from './music-likes';
@@ -131,6 +132,7 @@ let lyricsForSong: string | null = null;
 let shift = 0;
 let frameRaf = 0;
 let spectrum: ReturnType<typeof createSpectrum> | null = null;
+let glow: ReturnType<typeof createMusicGlow> | null = null;
 /** 上一帧看到的播放时间：用来认出「不是唱过去的，是跳过去的」 */
 let lastTick = -1;
 /** 相邻两帧播放时间差超过这么多秒 = 跳转（拖进度条 / 快进 / 切后台回来），不是正常播放 */
@@ -820,8 +822,14 @@ function barCentreShift(index: number): number {
   const height = barViewport?.clientHeight ?? 0;
   const el = barEls[index];
   if (!height || !el) return 0;
-  const bias = Math.round((el.offsetHeight || 26) * 0.5);
-  return Math.round(height / 2 - bias - (el.offsetTop + el.offsetHeight / 2));
+  const lineHeight = el.offsetHeight || 26;
+  const bias = Math.round(lineHeight * 0.5);
+  const shift = Math.round(height / 2 - bias - (el.offsetTop + lineHeight / 2));
+  if (fsStage === 1 && portrait.matches && !desktopPlayer.matches) {
+    // 当前句底边在预览区中线，再往下一行就是未来第二句的上沿。
+    root?.style.setProperty('--mu-glow-reach', `${Math.max(0, height / 2 - lineHeight)}px`);
+  }
+  return shift;
 }
 
 function applyBarShift(): void {
@@ -956,6 +964,7 @@ function renderLyricBar(): void {
   const has = lyricLines.length > 0;
   lyricBarEl.classList.toggle('is-empty', !has);
   if (!has) {
+    root?.style.removeProperty('--mu-glow-reach');
     barInner.innerHTML = '';
     barEls = [];
     barTextEls = [];
@@ -1338,7 +1347,10 @@ function frame(now: number): void {
   }
 
   const state = getState();
-  if (spectrum && !reducedMotion.matches && !document.hidden) spectrum.update(now, state);
+  if (!reducedMotion.matches && !document.hidden) {
+    spectrum?.update(now, state);
+    if (state.playing) glow?.update(now);
+  }
 
   /* 每一帧都记一遍播放时间：两帧之间时间突然跳了一大截，说明这不是唱过去的，
      而是跳过去的（拖进度条、按左右键快进、切后台回来）—— 这种位移走滑行。 */
@@ -1530,6 +1542,12 @@ function setFsStage(next: FsStage): void {
     spectrum?.clear();
     spectrum = null;
   }
+  if (!desktop && portrait.matches && (next === 1 || next === 2)) {
+    const canvas = q<HTMLCanvasElement>('[data-mu-glow]');
+    if (canvas && !glow) glow = createMusicGlow(canvas, root);
+  } else {
+    glow = null;
+  }
   const on = next > 0;
   const showingLyrics = desktop || next >= 2;
   syncFullscreenButtons();
@@ -1574,6 +1592,14 @@ function setFsStage(next: FsStage): void {
   syncFrameLoop();
 }
 
+// 自动续播或直接切歌时可能还没有音频图，只在真实手势中启用分析器。
+function enableVisualizerAudio(): void {
+  const hasVisualizer = desktopPlayer.matches ? !portrait.matches : portrait.matches;
+  if (hasVisualizer && !reducedMotion.matches && navigator.userActivation?.isActive !== false) {
+    resumeAudioGraph();
+  }
+}
+
 async function enterFullscreen(mode: 'web' | 'native'): Promise<void> {
   if (!root) return;
   if (fsStage > 0) {
@@ -1599,8 +1625,7 @@ async function enterFullscreen(mode: 'web' | 'native'): Promise<void> {
   }
 
   const slot = root.parentElement;
-  // 自动续播或直接按下一首时可能还没有音频图，借进入全屏的点击启用分析器。
-  if (desktopPlayer.matches && !portrait.matches && !reducedMotion.matches) resumeAudioGraph();
+  enableVisualizerAudio();
   if (slot) slot.style.minHeight = `${slot.getBoundingClientRect().height}px`;
   fsScroll = { x: window.scrollX, y: window.scrollY };
   fsPrevView = currentView;
@@ -1735,8 +1760,14 @@ function bind(): void {
   renderHeart = bindHeart(root.querySelector('[data-music-heart]')!, () => getState().songId);
   bindSongActions(root, lyricsBySong);
   q<HTMLElement>('[data-mu-play]')?.addEventListener('click', () => toggle());
-  q<HTMLElement>('[data-mu-prev]')?.addEventListener('click', () => prev());
-  q<HTMLElement>('[data-mu-next]')?.addEventListener('click', () => next());
+  q<HTMLElement>('[data-mu-prev]')?.addEventListener('click', () => {
+    if (fsStage) enableVisualizerAudio();
+    prev();
+  });
+  q<HTMLElement>('[data-mu-next]')?.addEventListener('click', () => {
+    if (fsStage) enableVisualizerAudio();
+    next();
+  });
   q<HTMLElement>('[data-mu-mode]')?.addEventListener('click', () => cycleMode());
   q<HTMLElement>('[data-mu-mute]')?.addEventListener('click', () => toggleMute());
 
@@ -2089,6 +2120,7 @@ onBeforeSwap(() => {
   unsubscribe?.();
   unsubscribe = null;
   spectrum = null;
+  glow = null;
   stopFrameLoop();
   stopGlides();
   resetManual();

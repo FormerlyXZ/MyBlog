@@ -2039,6 +2039,7 @@
 }
 
 .mu-cover,
+.mu-glow,
 .mu-spectrum,
 .mu-full-lyrics {
   display: none;
@@ -2089,10 +2090,10 @@
   color: oklch(var(--bc) / 63%);
   overflow: hidden;
   white-space: nowrap;
+  /* 旋转屏幕时要立刻得到最终行高，供歌词定位和底光上沿共用。 */
   transition:
     transform 0.5s var(--mp-ease) var(--mu-line-delay, 0s),
-    color 0.3s ease,
-    font-size 0.3s ease;
+    color 0.3s ease;
 }
 
 .mu-bar-line__text {
@@ -2479,6 +2480,44 @@ html.mu-fs-lock body {
 }
 
 @media (max-width: 1023.98px) and (orientation: portrait) {
+  [data-music-page]:not([data-mu-fsm='0']) .mu-fs-ctl {
+    position: relative;
+  }
+
+  /* 以控制区为底，预览歌词时向上多铺到「未来第二句」。 */
+  [data-mu-fsm='1'] .mu-glow {
+    top: calc(-1 * var(--mu-glow-reach, 0px));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-mu-fsm='1'] .mu-glow,
+    [data-mu-fsm='2'] .mu-glow {
+      display: block;
+    }
+  }
+
+  .mu-glow {
+    position: absolute;
+    inset: 0 calc(50% - 50vw);
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+    background: linear-gradient(transparent, rgb(0 0 0 / 35%));
+    opacity: 0;
+    transition: opacity 550ms ease;
+    mask-image: linear-gradient(transparent, black 32%);
+  }
+
+  [data-music-page].is-playing .mu-glow {
+    opacity: 1;
+  }
+
+  .mu-glow canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
   .mu-bar-line {
     padding-block: clamp(0.42rem, 1dvh, 0.68rem);
   }
