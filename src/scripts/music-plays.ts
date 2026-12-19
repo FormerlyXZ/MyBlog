@@ -20,7 +20,11 @@ export function trackPlays(audio: HTMLAudioElement, currentId: () => string | nu
     reported = false;
     baseline();
   }
-  audio.addEventListener('loadstart', reset);
+  // 断线重载同一首时保留已累计的秒数和上报状态。
+  audio.addEventListener('loadstart', () => {
+    if (id !== currentId()) reset();
+    else baseline();
+  });
   audio.addEventListener('playing', baseline);
   audio.addEventListener('seeked', baseline);
   audio.addEventListener('ended', reset);

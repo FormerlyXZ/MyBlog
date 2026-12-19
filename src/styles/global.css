@@ -1154,6 +1154,27 @@ kbd {
   z-index: 200;
 }
 
+.melodyxz-toast.is-music {
+  width: max-content;
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  background: #fff;
+  color: #000;
+  box-shadow: 0 3px 16px rgb(0 0 0 / 18%);
+}
+
+body.mu-fs-open .melodyxz-toast.is-music {
+  bottom: calc(9rem + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 767px) and (orientation: portrait) {
+  body.mu-fs-open:has([data-mu-fsm='1']) .melodyxz-toast.is-music {
+    top: calc(4rem + env(safe-area-inset-top));
+    bottom: auto;
+  }
+}
+
 .melodyxz-toast.is-visible {
   opacity: 1;
   transform: translate(-50%, 0);

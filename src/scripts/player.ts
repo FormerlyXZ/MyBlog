@@ -18,6 +18,8 @@
 import { onPageLoad } from './pageload';
 import { isLiked, onLikesChange } from './music-likes';
 import { trackPlays } from './music-plays';
+import { createPlayback } from './music-recovery';
+import { showToast } from '../utils/site';
 
 /* ---------------- 类型 ---------------- */
 
@@ -91,6 +93,9 @@ let muted = false;
 let blocked = false;
 
 let audio: HTMLAudioElement | null = null;
+let playback: ReturnType<typeof createPlayback> | null = null;
+const failedSongs = new Set<string>();
+let backgroundFailure = '';
 let audioSongId: string | null = null;
 let audioMetaReady = false;
 let switchingAudio = false;
@@ -196,7 +201,7 @@ function snapshot(): PlayerSnapshot {
     songId: song?.id ?? null,
     song,
     // 正在淡出的那 240ms 里就算「已经暂停」了：图标立刻翻过来，别等声音收完
-    playing: Boolean(audio && !audio.paused && !audio.ended && !fadeAfter),
+    playing: Boolean(audio && (!audio.paused || playback?.pending) && !audio.ended && !fadeAfter),
     mode,
     volume,
     muted,
@@ -370,7 +375,7 @@ let volumeGain: GainNode | null = null;
 /** 元素接进音频图之后才有：它才是「元素已被 Web Audio 接管」的唯一凭据 */
 let sourceNode: MediaElementAudioSourceNode | null = null;
 let graphFailed = false;
-/** 音频跨域拿不到 CORS 授权时置位：退回元素原生出声，永不建图 */
+/** 这一次加载退回原生出声，换歌后重新尝试接入音频图 */
 let mediaCorsBlocked = false;
 /** 当前真正写进音频链的音量（元素音量 / 增益节点二选一，读的时候别去碰 DOM） */
 let appliedVolume = 1;
@@ -445,7 +450,6 @@ function ensureContext(): AudioContext | null {
     return null;
   }
 
-  if (audioContext.state === 'suspended') void audioContext.resume().catch(() => {});
   return audioContext;
 }
 
@@ -487,7 +491,8 @@ export function getAnalyser(): AnalyserNode | null {
 
 /** 用户点了播放 / 暂停时调用：确保音频上下文建好并且跑起来 */
 export function resumeAudioGraph(): void {
-  ensureContext();
+  const ctx = ensureContext();
+  if (ctx && ctx.state !== 'running') void ctx.resume().catch(() => {});
   // 已经在播（暂停后继续、或上次的自动恢复）就当场接管，别等下一个 playing 事件
   if (audio && !audio.paused && audio.readyState >= 2) connectSource();
 }
@@ -569,8 +574,11 @@ function fadeVolume(target: number, ms: number, after?: () => void): void {
 function fadeOutAndPause(): void {
   const el = audio;
   if (!el) return;
+  playback?.cancel();
   if (el.paused) {
     applyGain(targetVolume());
+    save();
+    emit('change');
     return;
   }
   fadeVolume(0, FADE_OUT_MS, () => {
@@ -591,22 +599,45 @@ function fadeInAndPlay(): void {
   blocked = false;
   emit('change');
 
-  const promise = el.play();
-  if (!promise) {
-    fadeVolume(targetVolume(), FADE_IN_MS);
+  playback?.play(() => fadeVolume(targetVolume(), FADE_IN_MS));
+}
+
+function reloadAudio(allowNative: boolean): void {
+  const el = audio!;
+  const song = currentSong()!;
+  pendingSeek ??= audioMetaReady ? el.currentTime : 0;
+  // 连接过 Web Audio 的元素不能去掉跨域授权，否则会出现进度正常却完全静音。
+  mediaCorsBlocked = allowNative && !sourceNode && /^https?:\/\//i.test(song.src);
+  if (mediaCorsBlocked) el.removeAttribute('crossorigin');
+  else el.crossOrigin = 'anonymous';
+  stopFade();
+  applyGain(targetVolume());
+  audioMetaReady = false;
+  // 只有失败重试才绕过可能失效的浏览器或边缘缓存。
+  const src = audioSrc(song.src);
+  el.src = `${src}${src.includes('?') ? '&' : '?'}retry=${Date.now().toString(36)}`;
+}
+
+function skipFailedSong(reason: string): void {
+  const song = currentSong()!;
+  failedSongs.add(song.id);
+  const list = playbackList();
+  // 连续三首失败更像是整条线路有问题，别把歌单从头跳到尾。
+  const canSkip = list && mode !== 'one' && failedSongs.size < 3 &&
+    list.songs.some(item => !failedSongs.has(item.id));
+  const title = song.title.length > 22 ? song.title.slice(0, 21) + '…' : song.title;
+  const message = `《${title}》${reason}，${canSkip ? '已跳过' : '已暂停，点击播放重试'}`;
+  if (document.hidden) backgroundFailure = message;
+  else showToast(message, 'music');
+  if (canSkip) {
+    next({ skipFailed: true });
     return;
   }
-  void promise.then(
-    () => {
-      if (audio !== el) return;
-      fadeVolume(targetVolume(), FADE_IN_MS);
-    },
-    () => {
-      blocked = true;
-      if (audio === el) applyGain(targetVolume());
-      emit('change');
-    },
-  );
+  audio!.pause();
+  stopFade();
+  applyGain(targetVolume());
+  save();
+  emit('change');
 }
 
 function ensureAudio(): HTMLAudioElement | null {
@@ -614,6 +645,18 @@ function ensureAudio(): HTMLAudioElement | null {
   audio = document.querySelector<HTMLAudioElement>('[data-mp-audio]');
   if (!audio) return null;
   trackPlays(audio, () => audioSongId);
+  playback = createPlayback(audio, {
+    reload: reloadAudio,
+    failed: skipFailedSong,
+    stable: () => failedSongs.clear(),
+    offline: () => showToast('网络已断开，恢复后将从原处续播', 'music'),
+    blocked() {
+      blocked = true;
+      applyGain(targetVolume());
+      save();
+      emit('change');
+    },
+  });
 
   applyGain(targetVolume());
 
@@ -625,6 +668,7 @@ function ensureAudio(): HTMLAudioElement | null {
     }
     emit('tick');
     updateMediaPosition();
+    if (!audio!.paused && audio!.duration - audio!.currentTime <= 20) prepareNext();
     // 后台进程可能直接被系统回收，播放中每隔约 5 秒留一次进度。
     if (!audio!.paused && pendingSeek === null && Math.abs(audio!.currentTime - lastSavedTime) >= 5) save();
   });
@@ -651,7 +695,10 @@ function ensureAudio(): HTMLAudioElement | null {
     syncMediaSession();
   });
   // 真的出声了才接管元素：跨域音频拿不到 CORS 时接管 = 整段静音，见 connectSource()
-  audio.addEventListener('playing', () => connectSource());
+  audio.addEventListener('playing', () => {
+    connectSource();
+    if (prepared?.dataset.id === audioSongId) prepared = null;
+  });
   audio.addEventListener('pause', () => {
     if (switchingAudio) return;
     save();
@@ -662,32 +709,17 @@ function ensureAudio(): HTMLAudioElement | null {
     save();
   });
   audio.addEventListener('ended', () => {
+    if (!audio!.ended || audio!.error) return;
+    playback?.cancel();
+    failedSongs.clear();
     clearSongPosition(songId);
     if (resumeHint?.songId === songId) resumeHint = null;
     if (mode === 'one') {
       audio!.currentTime = 0;
-      void audio!.play().catch(() => {});
+      playback?.play();
       return;
     }
-    next({ fromEnd: true });
-  });
-  audio.addEventListener('error', () => {
-    // 跨域音频被拒（边缘缓存里存的是别的 Origin 的 ACAO，或者压根没有）：
-    // 还没接管元素时先退回「元素原生出声」——这一首没有频谱律动，但至少有声音。
-    if (!mediaCorsBlocked && !sourceNode && audio!.crossOrigin === 'anonymous') {
-      mediaCorsBlocked = true;
-      audioMetaReady = false;
-      audio!.removeAttribute('crossorigin');
-      const song = audioSongId ? findSong(audioSongId) : null;
-      if (song) {
-        audio!.src = audioSrc(song.src);
-        void audio!.play().catch(() => {});
-        return;
-      }
-    }
-    // 音频加载失败就跳到下一首，别卡住
-    const playlist = playbackList();
-    if (playlist && playlist.songs.length > 1) next({ silent: true });
+    next();
   });
 
   return audio;
@@ -717,10 +749,15 @@ function audioSrc(url: string): string {
   }
 }
 
-function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean; startAt?: number } = {}): void {
+function loadSong(
+  id: string,
+  options: { autoplay?: boolean; remember?: boolean; startAt?: number; skipFailed?: boolean } = {},
+): void {
   const el = ensureAudio();
   const song = findSong(id);
   if (!el || !song) return;
+  playback?.cancel();
+  if (!options.skipFailed) failedSongs.clear();
 
   const { autoplay = true, remember = true } = options;
   const owner = findPlaylistOf(id);
@@ -763,7 +800,7 @@ function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean;
   stopFade();
   applyGain(targetVolume());
 
-  if (audioSongId !== id) {
+  if (audioSongId !== id || el.error) {
     switchingAudio = true;
     audioSongId = id;
     audioMetaReady = false;
@@ -789,15 +826,7 @@ function loadSong(id: string, options: { autoplay?: boolean; remember?: boolean;
   save();
   emit('change');
 
-  if (autoplay) {
-    const promise = el.play();
-    if (promise) {
-      promise.catch(() => {
-        blocked = true;
-        emit('change');
-      });
-    }
-  }
+  if (autoplay) playback?.play();
 }
 
 export function playSong(id: string, fromLikes = false): void {
@@ -821,8 +850,12 @@ export function toggle(): void {
 
   // 正在淡出 → 说明是想继续（按了两下），别再把它停掉
   const fadingOut = fadeAfter !== null;
-  if (el.paused || fadingOut) {
+  if (playback?.pending) {
+    fadeOutAndPause();
+  } else if (el.paused || fadingOut || el.error) {
     stopFade();
+    failedSongs.clear();
+    if (el.error) reloadAudio(false);
     fadeInAndPlay();
   } else {
     fadeOutAndPause();
@@ -834,46 +867,54 @@ export function pause(): void {
   fadeOutAndPause();
 }
 
-function nextShuffled(): string | null {
-  const playlist = playbackList();
-  if (!playlist) return null;
-  const ids = playlist.songs.map((item) => item.id);
-
+function nextId(consume: boolean, skipFailed = false): string | null {
+  const songs = playbackList()?.songs;
+  if (!songs?.length) return null;
+  if (songs.length === 1) return songs[0]!.id;
+  if (mode !== 'shuffle') {
+    const index = songs.findIndex(item => item.id === songId);
+    for (let step = 1; step <= songs.length; step++) {
+      const id = songs[(index + step) % songs.length]!.id;
+      if (!skipFailed || !failedSongs.has(id)) return id;
+    }
+    return null;
+  }
+  // 预读和实际切歌看同一份洗牌结果，预读不消费队列。
+  if (skipFailed) shuffleBag = shuffleBag.filter(id => !failedSongs.has(id));
+  while (shuffleBag[0] === songId) shuffleBag.shift();
   if (!shuffleBag.length) {
-    // 洗一轮，尽量别让开头又撞上刚放完的那首
-    shuffleBag = ids.filter((id) => id !== songId);
+    shuffleBag = songs.map(item => item.id)
+      .filter(id => id !== songId && (!skipFailed || !failedSongs.has(id)));
     for (let i = shuffleBag.length - 1; i > 0; i -= 1) {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffleBag[i], shuffleBag[j]] = [shuffleBag[j]!, shuffleBag[i]!];
     }
   }
 
-  // 队首正好是当前这首（按过「上一首」退回来之后会遇到）就往后挪：下一首不该原地重开
-  let picked = shuffleBag.shift() ?? null;
-  while (picked === songId && shuffleBag.length) picked = shuffleBag.shift() ?? null;
-  return picked;
+  return (consume ? shuffleBag.shift() : shuffleBag[0]) ?? null;
 }
 
-export function next(options: { fromEnd?: boolean; silent?: boolean } = {}): void {
-  const playlist = playbackList();
-  if (!playlist || !playlist.songs.length) return;
-  if (playlist.songs.length === 1) {
-    loadSong(playlist.songs[0]!.id, { autoplay: !options.silent, startAt: 0 });
-    return;
-  }
+let prepared: HTMLAudioElement | null = null;
 
-  /* 随机播放：下一首永远是新的随机（同一轮里不重复），
-     换走的那首会被 loadSong 记进历史，好让「上一首」退得回去 */
-  if (mode === 'shuffle') {
-    const id = nextShuffled();
-    if (id) loadSong(id, { autoplay: !options.silent });
-    return;
-  }
+/** 仅在曲末预读下一首元数据。独立元素不参与播放、计数或错误重试。 */
+function prepareNext() {
+  if (mode === 'one' || !navigator.onLine || audio!.readyState < 3 || audio!.seeking) return;
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
+  if (connection?.saveData || connection?.effectiveType?.includes('2g')) return;
+  const id = nextId(false);
+  if (!id || id === songId || prepared?.dataset.id === id) return;
+  const song = findSong(id);
+  if (!song) return;
+  prepared = new Audio();
+  prepared.dataset.id = id;
+  prepared.crossOrigin = 'anonymous';
+  prepared.preload = 'metadata';
+  prepared.src = audioSrc(song.src);
+}
 
-  // 列表循环：最后一首的下一首是第一首（下标取模，首尾相接）
-  const index = playlist.songs.findIndex((item) => item.id === songId);
-  const target = playlist.songs[(index + 1) % playlist.songs.length];
-  if (target) loadSong(target.id, { autoplay: !options.silent });
+export function next(options: { skipFailed?: boolean } = {}): void {
+  const id = nextId(true, options.skipFailed);
+  if (id) loadSong(id, { skipFailed: options.skipFailed, startAt: id === songId ? 0 : undefined });
 }
 
 export function prev(): void {
@@ -898,7 +939,7 @@ export function prev(): void {
     const el = ensureAudio();
     if (el && audioSongId === songId) {
       el.currentTime = 0;
-      if (el.paused) void el.play().catch(() => {});
+      if (el.paused) playback?.play();
     }
     return;
   }
@@ -1105,7 +1146,14 @@ function start(): void {
     if (audio && !audio.paused) save();
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) saveIfPlaying();
+    if (document.hidden) return saveIfPlaying();
+    if (backgroundFailure) {
+      showToast(backgroundFailure, 'music');
+      backgroundFailure = '';
+    }
+    if (sourceNode && audioContext && audioContext.state !== 'running' && !audio?.paused) {
+      void audioContext.resume().catch(() => {});
+    }
   });
   window.addEventListener('pagehide', saveIfPlaying);
 

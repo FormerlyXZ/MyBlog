@@ -862,28 +862,28 @@ function measureBarScroll(): void {
     resetBarScroll(barScrollIndex);
   }
 
-  const containerW = lineEl.clientWidth;
+  // 用加粗、拆词后的自然宽度。scrollWidth 会取整，差不到 1px 也可能触发省略号。
+  const containerW = lineEl.getBoundingClientRect().width;
   if (!containerW) return;
 
-  const overflow = Math.max(0, textEl.scrollWidth - containerW);
-  const overflowing = overflow > 2;
+  // 读取布局宽度，不受上一次缩放或滚动影响。临界行最多缩小 4%，长句仍跟唱滚动。
+  const textW = parseFloat(getComputedStyle(textEl).width);
+  const scale = Math.min(1, containerW / textW);
+  const overflowing = scale < 0.96;
   lineEl.classList.toggle('is-overflowing', overflowing);
 
   barScrollIndex = lyricActive;
   barScrollContainerW = containerW;
-  barScrollMax = overflowing ? overflow : 0;
+  barScrollMax = overflowing ? textW - containerW : 0;
 
   if (!overflowing) {
     barScrollX = 0;
     barWordMetrics = null;
-    textEl.style.transform = '';
+    textEl.style.transform = scale < 1 ? `scale(${scale})` : '';
     lineEl.classList.remove('has-fade-left', 'has-fade-right');
     return;
   }
 
-  // 切到 inline-block 后用实际渲染宽再校验一次，并缓存每个逐字 span 的偏移
-  const realOverflow = Math.max(0, textEl.scrollWidth - containerW);
-  barScrollMax = realOverflow > 2 ? realOverflow : 0;
   const spans = wordHighlight?.spansFor(textEl) ?? null;
   barWordMetrics = spans?.length
     ? spans.map((span) => ({ left: span.offsetLeft, width: span.offsetWidth }))

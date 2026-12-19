@@ -61,7 +61,7 @@ export function createMusicGlow(canvas: HTMLCanvasElement, player: HTMLElement) 
   let t = 0;
   let colorTime = 0;
 
-  // 直接复用毛玻璃的两种取色，换歌时让新颜色渐渐渗入。
+  // 换歌时让色调和透明度一同过渡。
   let palette = '';
   let target: number[] = [];
   let colors: number[] = [];
@@ -72,16 +72,18 @@ export function createMusicGlow(canvas: HTMLCanvasElement, player: HTMLElement) 
     t += dt * flowSpeed(dt) / 1000;
     colorTime += dt / 1000;
 
-    const primary = player.style.getPropertyValue('--mu-glow') || FALLBACK_PALETTE.glow;
-    const secondary = player.style.getPropertyValue('--mu-glow2') || FALLBACK_PALETTE.glow2;
-    const key = primary + ' ' + secondary;
+    const key = player.style.getPropertyValue('--mu-flow') || FALLBACK_PALETTE.flow;
     if (key !== palette) {
       palette = key;
-      target = key.trim().split(/\s+/).map((v, i) => Number(v) * (i < 3 ? 1.78 : 2.24));
+      target = key.trim().split(/\s+/).map(Number);
       if (!colors.length) colors = target.slice();
     }
     const blend = 1 - Math.exp(-dt / 350);
-    for (let i = 0; i < colors.length; i++) colors[i] += (target[i]! - colors[i]!) * blend;
+    // 用不透明度加权插值，淡白光切到较浓的彩光时不会在中途变亮。
+    const opacity = colors[6]! + (target[6]! - colors[6]!) * blend;
+    const tintBlend = blend * target[6]! / opacity;
+    colors[6] = opacity;
+    for (let i = 0; i < 6; i++) colors[i] += (target[i]! - colors[i]!) * tintBlend;
 
     for (let col = 0; col < width; col++) {
       const x = col / (width - 1);
@@ -102,7 +104,7 @@ export function createMusicGlow(canvas: HTMLCanvasElement, player: HTMLElement) 
         pixels[i] = r;
         pixels[i + 1] = g;
         pixels[i + 2] = b;
-        pixels[i + 3] = 170 * alpha * (1 - y * 0.88);
+        pixels[i + 3] = opacity * alpha * (1 - y * 0.88);
       }
     }
     ctx.putImageData(frame, 0, 0);

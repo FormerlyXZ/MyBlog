@@ -445,7 +445,7 @@ export function openEditLogin(): Promise<Session> {
 let toastTimer: number | undefined;
 
 /** 页面底部弹一条简短提示，3 秒后自动消失 */
-export function showToast(message: string): void {
+export function showToast(message: string, variant?: 'music'): void {
   let toast = document.getElementById('melodyxz-toast');
   if (!toast) {
     toast = document.createElement('div');
@@ -453,9 +453,13 @@ export function showToast(message: string): void {
     toast.className = 'melodyxz-toast';
     toast.setAttribute('role', 'status');
     toast.setAttribute('aria-live', 'polite');
-    document.body.appendChild(toast);
   }
+  // 原生全屏和模态弹窗在浏览器顶层，body 下的提示会被挡住。
+  const parent = document.querySelector('dialog[open]') ?? document.fullscreenElement ??
+    (document as Document & { webkitFullscreenElement?: Element }).webkitFullscreenElement ?? document.body;
+  if (toast.parentElement !== parent) parent.appendChild(toast);
   toast.textContent = message;
+  toast.classList.toggle('is-music', variant === 'music');
   toast.classList.add('is-visible');
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {

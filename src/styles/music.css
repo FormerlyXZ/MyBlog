@@ -2104,10 +2104,14 @@
   white-space: nowrap;
 }
 
-.mu-bar-line.is-active.is-overflowing .mu-bar-line__text {
-  display: inline-block;
+.mu-bar-line.is-active .mu-bar-line__text {
+  width: max-content;
   overflow: visible;
   text-overflow: clip;
+  transform-origin: left center;
+}
+
+.mu-bar-line.is-active.is-overflowing .mu-bar-line__text {
   will-change: transform;
 }
 

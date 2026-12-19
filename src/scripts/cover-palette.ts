@@ -10,8 +10,9 @@
  *   --mu-glow   左上那团光
  *   --mu-glow2  右下那团光
  *
- * 拿到这五个值，CSS 里就只剩「怎么画」了，两边共用同一份取色逻辑，
- * 换歌时小窗和音乐页的玻璃会是同一个颜色。
+ *   --mu-flow   竖屏底部流光的两组 RGB 和最大不透明度（0–255）
+ *
+ * 两边共用同一份取色逻辑，换歌时小窗和音乐页的玻璃会是同一个颜色。
  * ============================================================
  */
 
@@ -23,6 +24,7 @@ export interface Palette {
   base2: string;
   glow: string;
   glow2: string;
+  flow: string;
 }
 
 export const FALLBACK_PALETTE: Palette = {
@@ -31,6 +33,7 @@ export const FALLBACK_PALETTE: Palette = {
   base2: '16 17 22',
   glow: '96 100 118',
   glow2: '58 64 82',
+  flow: '255 255 255 255 255 255 48',
 };
 
 /** 取过的封面记下来，同一张图不重复画 canvas */
@@ -71,6 +74,30 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 
 const cssRgb = (rgb: [number, number, number]): string => `${rgb[0]} ${rgb[1]} ${rgb[2]}`;
 
+/** 流光沿用玻璃色相，亮度跟随贴近控制区的封面下半部。 */
+function flowColors(hue: number, chroma: number, colorShare: number, light: number): string {
+  // 大面积淡彩和白底上的小块鲜色都能着色，忽略近灰色偏和零星杂点。
+  const broad = (chroma - 0.025) / 0.10;
+  const accent = (colorShare - 0.01) / 0.36;
+  const strength = Math.sqrt(clamp(Math.max(broad, accent), 0, 1));
+  const white = (0.19 + light * 0.12) * (1 - strength);
+  // 绿向青色过渡，暖色向浅金过渡。蓝紫保留同色调，降低彩度与亮度。
+  const green = clamp(1 - Math.abs(hue - 145) / 65, 0, 1);
+  const cool = clamp((80 - Math.abs(hue - 250)) / 40, 0, 1);
+  const towardGold = clamp(((50 - hue + 540) % 360) - 180, -26, 26);
+  const shift = towardGold * (1 - cool) + 60 * green;
+  const sat = 0.46 + 0.12 * green - 0.22 * cool;
+  const l = 0.5 + 0.14 * light;
+  const primary = hslToRgb(hue, sat, l);
+  const secondary = hslToRgb(hue + shift, sat * (0.68 + 0.2 * (1 - strength)), l + 0.03);
+
+  // 分别计算白光和彩光的贡献，避免低彩度封面被重复稀释。
+  const tint = (0.56 + 0.09 * green - 0.08 * cool) * strength;
+  const opacity = white + tint;
+  const colors = [...primary, ...secondary].map(c => Math.round((255 * white + c * tint) / opacity));
+  return [...colors, Math.round(opacity * 255)].join(' ');
+}
+
 /**
  * 从封面缩略图里取一组颜色。
  *
@@ -99,6 +126,11 @@ function sampleCover(img: HTMLImageElement): Palette | null {
   let satSum = 0;
   let sinSum = 0;
   let cosSum = 0;
+  let pixels = 0;
+  let chroma = 0;
+  let colorCoverage = 0;
+  let lowerLight = 0;
+  let lowerPixels = 0;
 
   for (let i = 0; i < data.length; i += 4) {
     if ((data[i + 3] ?? 0) < 128) continue;
@@ -108,6 +140,15 @@ function sampleCover(img: HTMLImageElement): Palette | null {
     const max = Math.max(r, g, b);
     const min = Math.min(r, g, b);
     const l = (max + min) / 2;
+    // 等权统计可见色差，限制小面积彩色文字和近黑像素对流光的影响。
+    pixels++;
+    chroma += Math.min(0.32, max - min);
+    // 柔和地统计明显带色的面积，避免压缩或缩放的微小差异改变配色。
+    colorCoverage += clamp((max - min - 0.06) / 0.09, 0, 1);
+    if (i >= data.length / 2) {
+      lowerLight += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      lowerPixels++;
+    }
     const s = max === min ? 0 : l > 0.5 ? (max - min) / (2 - max - min) : (max - min) / (max + min);
 
     const w = s ** 1.4 * (1 - l * 0.55) + 0.003;
@@ -136,6 +177,7 @@ function sampleCover(img: HTMLImageElement): Palette | null {
     base2: cssRgb(hslToRgb(hue, sat * 0.9, 0.09)),
     glow: cssRgb(hslToRgb(hue, Math.min(0.5, sat + 0.12), 0.34)),
     glow2: cssRgb(hslToRgb((hue + 38) % 360, sat * 0.85, 0.28)),
+    flow: flowColors(hue, chroma / pixels, colorCoverage / pixels, lowerLight / Math.max(1, lowerPixels)),
   };
 }
 
@@ -147,6 +189,7 @@ function writePalette(el: HTMLElement, palette: Palette | null): void {
   style.setProperty('--mu-base2', p.base2);
   style.setProperty('--mu-glow', p.glow);
   style.setProperty('--mu-glow2', p.glow2);
+  style.setProperty('--mu-flow', p.flow);
 }
 
 /**
