@@ -27,8 +27,8 @@
       "subtitleScale": 1
     },
     "theme": {
-      "light": "garden",
-      "dark": "dracula",
+      "light": "lofi",
+      "dark": "synthwave",
       "allowSelector": true,
       "bannerMode": "default"
     }
