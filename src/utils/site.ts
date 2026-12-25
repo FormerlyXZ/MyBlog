@@ -151,10 +151,12 @@ interface RequestOptions {
   body?: unknown;
   /** 是否带上登录令牌 */
   withToken?: boolean;
+  /** 页面卸载或切后台时保持请求继续完成（如播放上报） */
+  keepalive?: boolean;
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, withToken = false } = options;
+  const { method = 'GET', body, withToken = false, keepalive = false } = options;
   const headers: Record<string, string> = { accept: 'application/json' };
   if (body !== undefined) headers['content-type'] = 'application/json';
 
@@ -164,7 +166,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
 
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 10000);
+  const timer = window.setTimeout(() => controller.abort(), 15000);
 
   let response: Response;
   try {
@@ -173,6 +175,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
+      keepalive,
     });
   } catch (error) {
     window.clearTimeout(timer);
@@ -415,6 +418,149 @@ export function openLogin(): Promise<Session> {
     });
 
   return loginPromise;
+}
+
+export interface LoginPromptOptions {
+  /** 弹窗标题 */
+  title?: string;
+  /** 说明文案 */
+  message?: string;
+  /** 确认按钮文字 */
+  confirmText?: string;
+  /** 取消按钮文字 */
+  cancelText?: string;
+}
+
+const GITHUB_ICON_SVG =
+  '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor">' +
+  '<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"></path>' +
+  '</svg>';
+
+let loginPromptPromise: Promise<Session | null> | null = null;
+
+/**
+ * 未登录用户触发需要登录的操作（如点赞 / 喜欢）时，先弹出「是否登录」确认框。
+ *
+ * 关键细节：
+ * - 用户点「去登录」时在点击事件里**同步**调用 openLogin()，确保 Safari / iOS 等
+ *   浏览器不会把异步 microtask 之后的 window.open 当作弹窗拦截。
+ * - 用户点「暂不登录」/ 遮罩 / Esc 时返回 null（不抛错、不弹失败提示）。
+ * - 原生全屏下把 <dialog> 挂进 fullscreenElement，避免被浏览器顶层遮住。
+ */
+export function promptLogin(options: LoginPromptOptions = {}): Promise<Session | null> {
+  const existing = getSession();
+  if (existing) return Promise.resolve(existing);
+  if (loginPromptPromise) return loginPromptPromise;
+
+  const {
+    title = '需要登录 GitHub',
+    message = '使用 GitHub 账号登录后即可点赞并同步记录，是否现在去登录？',
+    confirmText = '去登录',
+    cancelText = '暂不登录',
+  } = options;
+
+  let dialog = document.querySelector<HTMLDialogElement>('[data-login-prompt]');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.className = 'login-prompt';
+    dialog.setAttribute('data-login-prompt', '');
+    dialog.setAttribute('aria-labelledby', 'login-prompt-title');
+    dialog.setAttribute('aria-describedby', 'login-prompt-desc');
+    dialog.innerHTML =
+      '<div class="login-prompt__body">' +
+      '<div class="login-prompt__head">' +
+      `<span class="login-prompt__badge" aria-hidden="true">${GITHUB_ICON_SVG}</span>` +
+      '<div class="login-prompt__text">' +
+      '<h2 id="login-prompt-title" class="login-prompt__title"></h2>' +
+      '<p id="login-prompt-desc" class="login-prompt__desc"></p>' +
+      '</div>' +
+      '</div>' +
+      '<div class="login-prompt__actions">' +
+      '<button type="button" class="login-prompt__btn login-prompt__btn--cancel" data-lp-cancel></button>' +
+      `<button type="button" class="login-prompt__btn login-prompt__btn--confirm" data-lp-confirm>${GITHUB_ICON_SVG}<span></span></button>` +
+      '</div>' +
+      '</div>';
+  }
+
+  const titleEl = dialog.querySelector<HTMLElement>('#login-prompt-title')!;
+  const descEl = dialog.querySelector<HTMLElement>('#login-prompt-desc')!;
+  const cancelBtn = dialog.querySelector<HTMLButtonElement>('[data-lp-cancel]')!;
+  const confirmBtn = dialog.querySelector<HTMLButtonElement>('[data-lp-confirm]')!;
+  const confirmLabel = confirmBtn.querySelector('span')!;
+
+  titleEl.textContent = title;
+  descEl.textContent = message;
+  cancelBtn.textContent = cancelText;
+  confirmLabel.textContent = confirmText;
+
+  const parent =
+    document.fullscreenElement ??
+    (document as Document & { webkitFullscreenElement?: Element }).webkitFullscreenElement ??
+    document.body;
+  if (dialog.parentElement !== parent) parent.appendChild(dialog);
+
+  const activeDialog = dialog;
+  loginPromptPromise = new Promise<Session | null>((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      cancelBtn.removeEventListener('click', onCancelClick);
+      confirmBtn.removeEventListener('click', onConfirmClick);
+      activeDialog.removeEventListener('click', onBackdropClick);
+      activeDialog.removeEventListener('cancel', onDialogCancel);
+      activeDialog.removeEventListener('close', onDialogClose);
+      document.removeEventListener('astro:before-swap', onSwap);
+    };
+
+    const finish = (task: Promise<Session | null>) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (activeDialog.open) activeDialog.close();
+      task.then(resolve, reject);
+    };
+
+    const onCancelClick = () => finish(Promise.resolve(null));
+    const onConfirmClick = () => {
+      // 在点击回调内同步调 openLogin()，保住用户手势上下文不被浏览器拦弹窗。
+      const task = openLogin();
+      finish(task);
+    };
+    const onBackdropClick = (event: MouseEvent) => {
+      if (event.target !== activeDialog) return;
+      const rect = activeDialog.getBoundingClientRect();
+      if (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      ) {
+        finish(Promise.resolve(null));
+      }
+    };
+    const onDialogCancel = (event: Event) => {
+      event.preventDefault();
+      finish(Promise.resolve(null));
+    };
+    const onDialogClose = () => {
+      if (!settled) finish(Promise.resolve(null));
+    };
+    const onSwap = () => finish(Promise.resolve(null));
+
+    cancelBtn.addEventListener('click', onCancelClick);
+    confirmBtn.addEventListener('click', onConfirmClick);
+    activeDialog.addEventListener('click', onBackdropClick);
+    activeDialog.addEventListener('cancel', onDialogCancel);
+    activeDialog.addEventListener('close', onDialogClose);
+    document.addEventListener('astro:before-swap', onSwap);
+
+    if (!activeDialog.open) activeDialog.showModal();
+    confirmBtn.focus({ preventScroll: true });
+  }).finally(() => {
+    loginPromptPromise = null;
+  });
+
+  return loginPromptPromise;
 }
 
 /**

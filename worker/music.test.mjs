@@ -59,7 +59,7 @@ test('喜欢按用户隔离，重复喜欢只计一次，只有站长能看到�
   assert.equal((await (await call('site')).json()).likes, 0);
 });
 
-test('播放按歌曲和 IP 去重，访客不能读取计数，文章统计不受影响', async t => {
+test('播放不要求登录且按每次听满30秒计数，访客不能读取汇总，文章统计不受影响', async t => {
   const call = fixture(t);
   assert.equal((await call('music/play', null, { id: 'missing' })).status, 404);
   for (const ip of ['1', '1', '2']) {
@@ -67,8 +67,8 @@ test('播放按歌曲和 IP 去重，访客不能读取计数，文章统计不�
   }
   const report = await (await call('music/stats', 'owner')).json();
   assert.equal(report.daily.length, 14);
-  assert.equal(report.daily.at(-1).plays, 2);
-  assert.equal(report.songs[0].plays, 2);
+  assert.equal(report.daily.at(-1).plays, 3);
+  assert.equal(report.songs[0].plays, 3);
   assert.equal((await (await call('stats', 'owner')).json()).totalViews, 0);
 });
 

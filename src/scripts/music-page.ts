@@ -1892,7 +1892,15 @@ function bind(): void {
 
   /* 搜索 */
   q('[data-mu-liked]')?.addEventListener('click', async () => {
-    if (!onlyLiked && !await requireLikes()) return;
+    if (
+      !onlyLiked &&
+      !(await requireLikes({
+        title: '登录后查看「我喜欢」',
+        message: '「我喜欢」列表与你的 GitHub 账号绑定，是否现在去登录？',
+      }))
+    ) {
+      return;
+    }
     onlyLiked = !onlyLiked;
     renderList(getState());
   });
@@ -1986,7 +1994,7 @@ function bind(): void {
 
     document.addEventListener('keydown', (event) => {
       if (!isMounted()) return;
-      if (sheet?.open || q<HTMLDialogElement>('[data-mu-actions]')?.open) return;
+      if (sheet?.open || document.querySelector('dialog[open]')) return;
 
       if (event.key === 'Escape' && fsStage > 0) {
         event.preventDefault();

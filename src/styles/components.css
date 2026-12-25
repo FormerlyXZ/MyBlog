@@ -1227,6 +1227,170 @@
     inset 0 0 0 2px oklch(var(--p) / 60%);
 }
 
+/* ---------- 未登录点赞提示弹窗（promptLogin） ---------- */
+
+.login-prompt {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(23.5rem, calc(100vw - 2rem));
+  max-width: none;
+  padding: 0;
+  border: 1px solid oklch(var(--bc) / 10%);
+  border-radius: var(--radius-card);
+  background-color: oklch(var(--b1));
+  color: oklch(var(--bc));
+  box-shadow: 0 22px 56px -14px rgb(0 0 0 / 32%);
+  overflow: visible;
+  opacity: 0;
+  transform: translateY(0.5rem) scale(0.97);
+  transition:
+    transform 200ms var(--ease-soft),
+    opacity 160ms ease,
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+
+.login-prompt[open] {
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .login-prompt[open] {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.97);
+  }
+}
+
+.login-prompt::backdrop {
+  background: rgb(7 12 23 / 50%);
+  backdrop-filter: blur(4px);
+}
+
+.login-prompt__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  padding: 1.35rem 1.4rem 1.25rem;
+}
+
+.login-prompt__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.login-prompt__badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 999px;
+  background-color: oklch(var(--p) / 13%);
+  color: oklch(var(--p));
+}
+
+.login-prompt__badge svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.login-prompt__text {
+  min-width: 0;
+  flex: 1;
+}
+
+.login-prompt__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 750;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.login-prompt__desc {
+  margin: 0.35rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: oklch(var(--bc) / 68%);
+}
+
+.login-prompt__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6rem;
+}
+
+.login-prompt__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  min-height: 2.35rem;
+  padding: 0 1.05rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-soft),
+    color var(--dur-fast) var(--ease-soft),
+    transform var(--dur-fast) var(--ease-soft),
+    filter var(--dur-fast) var(--ease-soft);
+}
+
+.login-prompt__btn:active {
+  transform: scale(0.97);
+}
+
+.login-prompt__btn:focus-visible {
+  outline: 2px solid oklch(var(--p));
+  outline-offset: 2px;
+}
+
+.login-prompt__btn--cancel {
+  border-color: oklch(var(--bc) / 14%);
+  background-color: oklch(var(--bc) / 4%);
+  color: oklch(var(--bc) / 76%);
+}
+
+.login-prompt__btn--cancel:hover {
+  background-color: oklch(var(--bc) / 9%);
+  color: oklch(var(--bc));
+}
+
+.login-prompt__btn--confirm {
+  background-color: oklch(var(--p));
+  color: oklch(var(--pc));
+}
+
+.login-prompt__btn--confirm:hover {
+  filter: brightness(0.94);
+}
+
+.login-prompt__btn--confirm svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+@media (max-width: 420px) {
+  .login-prompt__actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-prompt,
+  .login-prompt * {
+    transition: none !important;
+  }
+}
+
 /* ---------- 响应式微调 ---------- */
 @media (max-width: 768px) {
   .card-neu {

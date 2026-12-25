@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | `/api/music/likes` | GET | 登录者自己的喜欢列表 |
 | `/api/music/like` | POST | 登录后提交 `{id, liked}` 设置喜欢状态 |
-| `/api/music/play` | POST | 提交 `{id}` 上报有效播放，不返回计数 |
+| `/api/music/play` | POST | 提交 `{id}` 上报播放量 +1（无需登录，所有端听满 30 秒即计入，不返回计数） |
 | `/api/music/stats` | GET | 站长专属的喜欢数、播放量、近 14 天趋势 |
 | `/api/music/download` | GET | 通过 `song` 指定歌曲 ID，`file` 指定 audio 或 cover，仅下载目录中开放的文件 |
 | `/` | GET | 健康检查，返回一行文字 |

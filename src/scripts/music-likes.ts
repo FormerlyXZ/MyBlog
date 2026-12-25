@@ -1,4 +1,13 @@
-import { ApiError, clearSession, getSession, onAuthChange, openLogin, request, showToast } from '../utils/site';
+import {
+  ApiError,
+  clearSession,
+  getSession,
+  onAuthChange,
+  promptLogin,
+  request,
+  showToast,
+  type LoginPromptOptions,
+} from '../utils/site';
 
 const liked = new Set<string>();
 const listeners = new Set<() => void>();
@@ -55,9 +64,17 @@ window.addEventListener('storage', (event) => {
 });
 reset();
 
-export async function requireLikes() {
+export async function requireLikes(prompt?: LoginPromptOptions) {
   try {
-    if (!getSession()) await openLogin();
+    if (!getSession()) {
+      const session = await promptLogin(
+        prompt ?? {
+          title: '登录后喜欢歌曲',
+          message: '听歌无需登录，但喜欢歌曲需要登录 GitHub 账号以保存你的收藏。是否现在去登录？',
+        },
+      );
+      if (!session) return false;
+    }
     await ensureLikes();
     return loaded;
   } catch (error) {

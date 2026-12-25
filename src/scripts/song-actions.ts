@@ -1,5 +1,6 @@
 import { getState, formatTime, type PlayerSong } from './player';
 import { downloadSong } from './song-download';
+import { detectInAppBrowser } from '../utils/in-app-browser';
 
 export function bindSongActions(root: HTMLElement, lyrics: Map<string, string>) {
   const dialog = root.querySelector<HTMLDialogElement>('[data-mu-actions]')!;
@@ -56,6 +57,14 @@ export function bindSongActions(root: HTMLElement, lyrics: Map<string, string>) 
   async function download(target: PlayerSong | null) {
     if (!target?.downloadable || downloading) return;
     if (dialog.open) dialog.close();
+    // 微信、QQ、微博、抖音等 App 内置浏览器会拦截 blob / 音频下载：
+    // 跳转到携带歌曲 ID 的独立下载页，引导点击右上角「···」用系统浏览器打开后自动下载。
+    if (detectInAppBrowser().blocked) {
+      const url = new URL('/music/download/', location.origin);
+      url.searchParams.set('song', target.id);
+      window.location.assign(url.href);
+      return;
+    }
     downloading = true;
     window.clearTimeout(noticeTimer);
     const buttons = root.querySelectorAll<HTMLButtonElement>('[data-action="download"]');

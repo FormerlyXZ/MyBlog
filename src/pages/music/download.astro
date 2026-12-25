@@ -1,0 +1,185 @@
+---
+/**
+ * 歌曲独立下载页（/music/download/?song=<id>）
+ * ------------------------------------------------------------
+ * 微信、QQ、微博、抖音等 App 内置浏览器禁止或吞掉 Blob / 音频下载时，
+ * 音乐页点「下载歌曲」会跳到这里：
+ *   - 仍在 App 内置浏览器里：右上角箭头引导点击「···」选择「在浏览器打开」；
+ *   - 在系统浏览器打开同一链接后：自动打包封面与歌词并下载对应歌曲。
+ *
+ * 刻意不复用完整 BaseLayout（不带导航、侧栏、迷你播放器与转场动画），
+ * 保证在微信与手机浏览器里秒开，且不与页面底部控件打架。
+ */
+import '../../styles/fonts.css';
+import '../../styles/music-download.css';
+import { Icon } from 'astro-icon/components';
+import { SITE, THEME } from '../../site.config';
+import { THEME_LIST } from '../../utils/theme';
+import { MUSIC, toClientMusic, toScriptJson } from '../../utils/music';
+
+const songs = toClientMusic(MUSIC, { withLyrics: true }).playlists.flatMap((playlist) =>
+  playlist.songs.map((song) => ({
+    ...song,
+    // 未开放下载的曲目不携带歌词文本，只保留元信息用于提示。
+    lyrics: song.downloadable ? song.lyrics : undefined,
+  })),
+);
+const payload = toScriptJson({ songs });
+
+const faviconIsSvg = SITE.favicon.toLowerCase().endsWith('.svg');
+const faviconType = faviconIsSvg
+  ? 'image/svg+xml'
+  : SITE.favicon.toLowerCase().endsWith('.png')
+    ? 'image/png'
+    : 'image/x-icon';
+---
+
+<!doctype html>
+<html lang={SITE.language} data-theme-type="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>下载歌曲 · {SITE.title}</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href={SITE.favicon} type={faviconType} />
+    <link rel="preconnect" href="https://picture.melodyxz.top" crossorigin="anonymous" />
+
+    <script
+      is:inline
+      define:vars={{
+        defaultDark: THEME.dark,
+        themeNames: THEME_LIST.map((t) => t.name),
+        darkThemes: THEME_LIST.filter((t) => t.dark).map((t) => t.name),
+      }}
+    >
+      (function () {
+        try {
+          var stored = localStorage.getItem('theme');
+          if (!stored || themeNames.indexOf(stored) === -1) stored = null;
+          var dark = stored
+            ? darkThemes.indexOf(stored) !== -1
+            : window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.dataset.themeType = dark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+
+  <body>
+    <div class="dl-backdrop" aria-hidden="true">
+      <div class="dl-backdrop__cover" data-dl-backdrop></div>
+      <div class="dl-backdrop__veil"></div>
+    </div>
+
+    <!-- App 内置浏览器右上角箭头指引 -->
+    <div class="dl-corner" data-dl-corner hidden aria-hidden="true">
+      <svg class="dl-corner__arrow" viewBox="0 0 72 72" fill="none">
+        <path
+          d="M12 60 C 20 34, 36 22, 58 14"
+          stroke="currentColor"
+          stroke-width="4"
+          stroke-linecap="round"
+        />
+        <path
+          d="M44 10 L 60 13 L 52 27"
+          stroke="currentColor"
+          stroke-width="4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span class="dl-corner__pill" data-dl-corner-text>点击右上角 ···</span>
+    </div>
+
+    <main class="dl-shell">
+      <article class="dl-card">
+        <header class="dl-song" data-dl-song>
+          <div class="dl-cover">
+            <img data-dl-cover alt="" hidden />
+            <span data-dl-cover-fallback aria-hidden="true">
+              <Icon name="material-symbols:album-outline" is:inline />
+            </span>
+          </div>
+          <div class="dl-meta">
+            <span class="dl-tag">内嵌封面与歌词</span>
+            <h1 class="dl-title" data-dl-title>正在识别歌曲…</h1>
+            <p class="dl-artist" data-dl-artist></p>
+          </div>
+        </header>
+
+        <!-- 场景 1：微信 / QQ / 微博 / 抖音等 App 内置浏览器 -->
+        <section class="dl-panel" data-dl-panel="inapp" hidden aria-label="在浏览器中打开下载">
+          <div class="dl-callout">
+            <p class="dl-callout__title" data-dl-app-title>当前处于内置浏览器，无法直接下载</p>
+            <p class="dl-callout__sub">请在系统浏览器中打开当前页面完成下载。</p>
+          </div>
+
+          <ol class="dl-steps">
+            <li>
+              <span class="dl-steps__num" aria-hidden="true">1</span>
+              <span data-dl-step-1>点击右上角 <strong>「···」</strong> 菜单按钮</span>
+            </li>
+            <li>
+              <span class="dl-steps__num" aria-hidden="true">2</span>
+              <span data-dl-step-2>选择 <strong>「在浏览器打开」</strong></span>
+            </li>
+            <li>
+              <span class="dl-steps__num" aria-hidden="true">3</span>
+              <span>打开后自动开始下载（含封面与歌词）</span>
+            </li>
+          </ol>
+
+          <div class="dl-actions">
+            <button type="button" class="dl-btn dl-btn--primary" data-dl-copy>
+              <Icon name="material-symbols:content-copy-rounded" is:inline />
+              <span>复制下载页链接</span>
+            </button>
+            <input class="dl-url" data-dl-url aria-label="下载页链接" readonly hidden />
+            <p class="dl-copy-hint" data-dl-copy-hint role="status" aria-live="polite" hidden></p>
+            <a class="dl-btn dl-btn--ghost" data-dl-back href="/music/">
+              <Icon name="material-symbols:arrow-back-rounded" is:inline />
+              <span>返回音乐页</span>
+            </a>
+          </div>
+        </section>
+
+        <!-- 场景 2：系统浏览器（自动下载 + 手动兜底） -->
+        <section class="dl-panel" data-dl-panel="browser" hidden aria-label="开始下载">
+          <div class="dl-status" data-dl-status data-state="loading" role="status" aria-live="polite">
+            <span class="dl-status__dot" aria-hidden="true"></span>
+            <span data-dl-status-text>正在准备下载…</span>
+          </div>
+
+          <div class="dl-actions">
+            <button type="button" class="dl-btn dl-btn--primary" data-dl-trigger>
+              <Icon name="material-symbols:download-rounded" is:inline />
+              <span>立即下载（含封面与歌词）</span>
+            </button>
+            <div class="dl-links">
+              <a class="dl-link" data-dl-raw href="#" rel="noopener" download>直接下载原始音频</a>
+              <a class="dl-link" data-dl-back href="/music/">去音乐页听歌</a>
+            </div>
+          </div>
+        </section>
+
+        <!-- 场景 3：歌曲不存在或未开放下载 -->
+        <section class="dl-panel" data-dl-panel="error" hidden aria-label="无法下载">
+          <p class="dl-error-text" data-dl-error-text>未找到对应的歌曲。</p>
+          <div class="dl-actions">
+            <a class="dl-btn dl-btn--primary" data-dl-back href="/music/">
+              <Icon name="material-symbols:arrow-back-rounded" is:inline />
+              <span>返回音乐页</span>
+            </a>
+          </div>
+        </section>
+      </article>
+
+      <p class="dl-foot">{SITE.title} · 音乐下载</p>
+    </main>
+
+    <script id="music-download-data" type="application/json" set:html={payload} />
+    <script>
+      import '../../scripts/music-download-page';
+    </script>
+  </body>
+</html>

@@ -22,7 +22,7 @@ import {
   fetchMeta,
   getSession,
   onAuthChange,
-  openLogin,
+  promptLogin,
   sendLike,
   sendView,
   showToast,
@@ -652,7 +652,11 @@ function bindLikes(): void {
       try {
         if (!getSession()) {
           try {
-            await openLogin();
+            const session = await promptLogin({
+              title: '登录后点赞动态',
+              message: '点赞需要登录 GitHub 账号以记录你的点赞状态，是否现在去登录？',
+            });
+            if (!session) return;
           } catch (error) {
             showToast(error instanceof Error ? error.message : '登录失败，请重试');
             return;

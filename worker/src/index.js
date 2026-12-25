@@ -1255,6 +1255,12 @@ async function handleMusic(request, env, path, url) {
   const methods = { likes: 'GET', like: 'POST', play: 'POST', download: 'GET' };
   if (!Object.hasOwn(methods, action)) return json({ ok: false }, 404);
   if (request.method !== methods[action]) return json({ ok: false }, 405);
+  if (action === 'download' && !env.MEDIA_BUCKET) {
+    return json({ ok: false, error: 'bucket_not_configured' }, 503);
+  }
+  if (action !== 'download' && !kv) {
+    return json({ ok: false, error: 'kv_not_configured' }, 503);
+  }
 
   let userPrefix;
   if (action === 'likes' || action === 'like') {
@@ -1287,19 +1293,17 @@ async function handleMusic(request, env, path, url) {
     return json({ ok: true, liked: body.liked });
   }
 
-  const ip = request.headers.get('cf-connecting-ip') || '0.0.0.0';
-  const seen = 'music:seen:' + await sha1(ip + '|' + id);
-  if (!await kv.get(seen)) {
-    const key = 'music:play:' + id;
-    const record = await kv.get(key, 'json') || { count: 0, days: {} };
-    const today = todayInChina();
-    record.count++;
-    record.days[today] = (record.days[today] || 0) + 1;
-    trimDays(record.days);
-    // metadata 随 list 一同返回，后台查看排行无需逐首 get。
-    await kv.put(key, JSON.stringify(record), { metadata: record });
-    await kv.put(seen, '1', { expirationTtl: VIEW_DEDUPE_TTL });
-  }
+  // 播放量不要求登录，也不按 IP 去重：前端每实际听满 30 秒上报一次，全部计入。
+  // （避免同 Wi-Fi 多设备、或单曲循环/重听被静默吞掉。）
+  const key = 'music:play:' + id;
+  const record = await kv.get(key, 'json') || { count: 0, days: {} };
+  if (!record.days || typeof record.days !== 'object') record.days = {};
+  const today = todayInChina();
+  record.count = (Number(record.count) || 0) + 1;
+  record.days[today] = (Number(record.days[today]) || 0) + 1;
+  trimDays(record.days);
+  // metadata 随 list 一同返回，后台查看排行无需逐首 get。
+  await kv.put(key, JSON.stringify(record), { metadata: record });
   return json({ ok: true });
 }
 
@@ -1337,8 +1341,8 @@ async function musicStats(env) {
   for await (const key of musicKeys(env.BLOG_KV, 'music:play:')) {
     const record = key.metadata;
     if (!record) continue;
-    row(key.name.slice('music:play:'.length)).plays = record.count;
-    for (const day of daily) day.plays += record.days[day.date] || 0;
+    row(key.name.slice('music:play:'.length)).plays = Number(record.count) || 0;
+    for (const day of daily) day.plays += Number(record.days?.[day.date]) || 0;
   }
   return json({ ok: true, songs: [...songs.values()], daily, generatedAt: new Date().toISOString() });
 }
