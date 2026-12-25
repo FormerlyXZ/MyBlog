@@ -2032,6 +2032,109 @@
   display: block;
 }
 
+/* 推荐进入全屏听歌气泡：与「上次听到」气泡（.mu-history-tip）同款白底磨砂风格，
+   贴在左上角全屏胶囊右侧，向左指着全屏按钮，每个浏览器仅提醒一次。 */
+.mu-fs-tip {
+  position: absolute;
+  left: calc(100% + 0.62rem);
+  top: 50%;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 96%);
+  color: oklch(22% 0.02 var(--mu-hue, 265));
+  border: 1px solid rgb(255 255 255 / 80%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 10px 26px -8px rgb(0 0 0 / 48%),
+    0 2px 8px rgb(0 0 0 / 22%);
+  white-space: nowrap;
+  transform: translateY(-50%);
+  transform-origin: left center;
+  animation: mu-fs-tip-in 0.28s var(--mp-ease) both;
+}
+
+.mu-fs-tip[hidden],
+[data-music-page]:not([data-mu-fsm='0']) .mu-fs-tip {
+  display: none;
+}
+
+.mu-fs-tip::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  background: rgb(255 255 255 / 96%);
+  border-left: 1px solid rgb(0 0 0 / 6%);
+  border-bottom: 1px solid rgb(0 0 0 / 6%);
+  border-radius: 1px;
+  transform: translateY(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.mu-fs-tip__go {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.32rem 0.48rem 0.32rem 0.62rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  border-radius: 999px 0 0 999px;
+  transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mu-fs-tip__go strong {
+  font-weight: 700;
+  color: oklch(14% 0.015 var(--mu-hue, 265));
+}
+
+.mu-fs-tip__go:hover {
+  background: rgb(0 0 0 / 6%);
+}
+
+.mu-fs-tip__close {
+  display: inline-grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  margin-right: 0.14rem;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 0 999px 999px 0;
+  background: none;
+  color: rgb(0 0 0 / 48%);
+  cursor: pointer;
+  transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mu-fs-tip__close:hover {
+  color: rgb(0 0 0 / 85%);
+  background: rgb(0 0 0 / 6%);
+}
+
+@keyframes mu-fs-tip-in {
+  from {
+    opacity: 0;
+    transform: translate(-6px, -50%) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, -50%) scale(1);
+  }
+}
+
 .mu-pages,
 .mu-player-page,
 .mu-fs-ctl__body {
@@ -3037,7 +3140,8 @@ html.mu-fs-lock body {
   .mu-stage,
   .mu-side,
   .mu-jump,
-  .mu-history-tip {
+  .mu-history-tip,
+  .mu-fs-tip {
     animation: none !important;
   }
 
@@ -3047,6 +3151,7 @@ html.mu-fs-lock body {
   .mu-tabs__pill,
   .mu-jump__play,
   .mu-history-tip,
+  .mu-fs-tip,
   .mu-lyric,
   [data-music-page] :is(.mu-player-page, .mu-full-lyrics, .mu-fs-ctl, .mu-fs-ctl__body, .mu-queue),
   .mu-queue::backdrop {

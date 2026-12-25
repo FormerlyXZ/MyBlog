@@ -113,6 +113,13 @@ let historyTipKey = '';
 let historyTipRatio = 0;
 const HISTORY_TIP_MS = 8000;
 
+/* ---- 左上角推荐全屏听歌气泡（每个浏览器仅提醒一次，需手动点击进入或关闭） ---- */
+const FS_TIP_STORAGE_KEY = 'melodyxz-music-fs-tip-seen';
+let fsTipEl: HTMLElement | null = null;
+let fsTipSeenInMemory = false;
+let fsTipObserver: IntersectionObserver | null = null;
+let fsTipTideObserver: MutationObserver | null = null;
+
 /** 歌词：按歌曲 id 存原始文本（来自页面那份带歌词的 payload） */
 const lyricsBySong = new Map<string, string>();
 let timingUrls: Record<string, string> = {};
@@ -263,6 +270,83 @@ function scheduleHistoryTipHide(ms = HISTORY_TIP_MS): void {
     if (!isMounted() || historyTipHovered) return;
     dismissResumeHint();
   }, ms);
+}
+
+function hasSeenFsTip(): boolean {
+  if (fsTipSeenInMemory) return true;
+  try {
+    return localStorage.getItem(FS_TIP_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markFsTipSeen(): void {
+  fsTipSeenInMemory = true;
+  try {
+    localStorage.setItem(FS_TIP_STORAGE_KEY, '1');
+  } catch {
+    /* 隐私模式写不进去，本会话内存标记兜底 */
+  }
+}
+
+function clearFsTipWatchers(): void {
+  fsTipObserver?.disconnect();
+  fsTipObserver = null;
+  fsTipTideObserver?.disconnect();
+  fsTipTideObserver = null;
+}
+
+function dismissFsTip(): void {
+  clearFsTipWatchers();
+  markFsTipSeen();
+  if (fsTipEl) fsTipEl.hidden = true;
+}
+
+function revealFsTipNow(): void {
+  clearFsTipWatchers();
+  if (!isMounted() || !fsTipEl || fsStage !== 0 || hasSeenFsTip()) return;
+  // 展示后保持常驻，直到用户手动点击进入全屏或点关闭才记为已提醒。
+  fsTipEl.hidden = false;
+}
+
+function maybeShowFsTip(): void {
+  clearFsTipWatchers();
+  if (!fsTipEl || fsStage !== 0 || hasSeenFsTip()) return;
+
+  const anchor = q<HTMLElement>('[data-mu-fs-group]') ?? fsTipEl;
+  const tide = document.querySelector<HTMLElement>('[data-tide]');
+  let inView = false;
+
+  const tideDone = () => !tide || tide.dataset.state === 'idle';
+  const tryReveal = () => {
+    if (inView && tideDone()) revealFsTipNow();
+  };
+
+  if (!tideDone() && tide && 'MutationObserver' in window) {
+    fsTipTideObserver = new MutationObserver(() => {
+      if (tideDone()) {
+        fsTipTideObserver?.disconnect();
+        fsTipTideObserver = null;
+        tryReveal();
+      }
+    });
+    fsTipTideObserver.observe(tide, { attributes: true, attributeFilter: ['data-state'] });
+  }
+
+  if ('IntersectionObserver' in window) {
+    fsTipObserver = new IntersectionObserver(
+      (entries) => {
+        inView = entries.some((entry) => entry.isIntersecting);
+        tryReveal();
+      },
+      { threshold: 0.5 },
+    );
+    fsTipObserver.observe(anchor);
+  } else {
+    inView = true;
+    tryReveal();
+  }
 }
 
 function positionHistoryTip(ratio = historyTipRatio): void {
@@ -1602,6 +1686,7 @@ function enableVisualizerAudio(): void {
 
 async function enterFullscreen(mode: 'web' | 'native'): Promise<void> {
   if (!root) return;
+  dismissFsTip();
   if (fsStage > 0) {
     if (mode === fsMode) {
       await exitFullscreen();
@@ -1750,6 +1835,7 @@ function bind(): void {
   historyMarkEl = q<HTMLElement>('[data-mu-history-mark]');
   historyTipEl = q<HTMLElement>('[data-mu-history-tip]');
   historyTimeEl = q<HTMLElement>('[data-mu-history-time]');
+  fsTipEl = q<HTMLElement>('[data-mu-fs-tip]');
   sheet = q<HTMLDialogElement>('[data-mu-queue-dialog]');
   bgLayers = [
     q<HTMLElement>('[data-mu-bg="a"]'),
@@ -1776,6 +1862,14 @@ function bind(): void {
   });
   q<HTMLElement>('[data-mu-fs="native"]')?.addEventListener('click', () => {
     void enterFullscreen('native');
+  });
+  q<HTMLElement>('[data-mu-fs-tip-go]')?.addEventListener('click', () => {
+    dismissFsTip();
+    void enterFullscreen('web');
+  });
+  q<HTMLElement>('[data-mu-fs-tip-close]')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    dismissFsTip();
   });
   syncFullscreenButtons();
   lyricBarEl?.addEventListener('click', openLyricsFullscreen);
@@ -2111,6 +2205,7 @@ function init(): void {
   }
 
   render(getState());
+  maybeShowFsTip();
   // 回到音乐页时停在离开前那个标签页（列表 / 歌词），别又跳回列表
   switchView(currentView);
 }
@@ -2135,6 +2230,8 @@ onBeforeSwap(() => {
   clearHistoryTipTimer();
   historyTipHovered = false;
   historyTipKey = '';
+  clearFsTipWatchers();
+  fsTipEl = null;
   resetBarScroll();
   // 全屏 / 滚动锁不能带到下一个页面
   fsStage = 0;

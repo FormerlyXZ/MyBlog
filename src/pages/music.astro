@@ -117,6 +117,21 @@ const stageStyle = firstSong?.cover ? `--cover: url("${firstSong.cover}")` : und
                   class="mu-fs__out h-[1.15rem] w-[1.15rem]"
                 />
               </button>
+              <div class="mu-fs-tip" data-mu-fs-tip hidden role="status">
+                <button type="button" class="mu-fs-tip__go" data-mu-fs-tip-go>
+                  <Icon name="material-symbols:open-in-full-rounded" class="h-3.5 w-3.5 shrink-0" />
+                  <span>推荐进入<strong>全屏听歌</strong></span>
+                </button>
+                <button
+                  type="button"
+                  class="mu-fs-tip__close"
+                  data-mu-fs-tip-close
+                  aria-label="关闭全屏听歌提示"
+                  title="关闭"
+                >
+                  <Icon name="material-symbols:close-rounded" class="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             <div class="mu-pages">
